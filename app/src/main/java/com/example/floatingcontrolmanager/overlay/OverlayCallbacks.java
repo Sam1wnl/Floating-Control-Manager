@@ -1,0 +1,18 @@
+package com.example.floatingcontrolmanager.overlay;
+
+/** ジェスチャー判定と実際の画面操作を切り離す。 */
+public final class OverlayCallbacks {
+    private OverlayCallbacks() {}
+
+    public interface GestureListener {
+        void onPress(float rawX, float rawY);
+        void onSingleTap();
+        void onDoubleTap();
+        void onLongPress();
+        void onDragStart(float downRawX, float downRawY);
+        void onDragMove(float rawX, float rawY);
+        void onDragEnd(boolean cancelled);
+        void onInteractionFinished();
+        void onCancel();
+    }
+}

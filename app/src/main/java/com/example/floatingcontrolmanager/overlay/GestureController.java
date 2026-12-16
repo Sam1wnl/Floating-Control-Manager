@@ -1,0 +1,232 @@
+package com.example.floatingcontrolmanager.overlay;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+
+/**
+ * 単指ジェスチャーの識別。画面の移動・展開は行わない。
+ * 全メソッドをメインスレッドで呼び出す。
+ */
+public final class GestureController implements View.OnTouchListener {
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final int touchSlopPx;
+    private final int doubleTapSlopPx;
+    private final OverlayCallbacks.GestureListener listener;
+
+    private int activePointerId = -1;
+    private float downRawX, downRawY;
+    private long downTime;
+    private View activeView;
+    private boolean dragging, longDelivered, secondTap, released;
+
+    private View pendingTapView;
+    private float firstTapX, firstTapY;
+    private long firstUpTime;
+    private Runnable pendingSingleTap;
+    private Runnable pendingLongPress;
+    private long inputGeneration;
+
+    public GestureController(Context context, OverlayCallbacks.GestureListener listener) {
+        ViewConfiguration config = ViewConfiguration.get(context);
+        touchSlopPx = config.getScaledTouchSlop();
+        doubleTapSlopPx = config.getScaledDoubleTapSlop();
+        this.listener = listener;
+    }
+
+    @Override public boolean onTouch(View view, MotionEvent event) {
+        if (released) return false;
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                handleDown(view, event);
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (activePointerId != -1) handleMove(event);
+                break;
+            case MotionEvent.ACTION_UP:
+                if (activePointerId != -1) handleUp(event);
+                break;
+            case MotionEvent.ACTION_CANCEL:
+            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_POINTER_UP:
+                // Commit07で追加指の追跡を実装する。それまでは安全に操作を中止。
+                cancelPending();
+                break;
+            default:
+                break;
+        }
+        // DOWNから終端までイベントを消費し、標準タップの重複発火を防ぐ。
+        return true;
+    }
+
+    private void handleDown(View view, MotionEvent event) {
+        if (activePointerId != -1) cancelPending();
+
+        // 前回のタップが近い位置かつ制限時間内なら、2回目として予約する。
+        long elapsed = event.getEventTime() - firstUpTime;
+        boolean doubleCandidate = pendingTapView == view
+                && elapsed >= 0 && elapsed < ViewConfiguration.getDoubleTapTimeout()
+                && within(event.getRawX(), event.getRawY(),
+                firstTapX, firstTapY, doubleTapSlopPx);
+        if (doubleCandidate) {
+            clearSingleTap();
+        } else if (pendingTapView != null) {
+            confirmSingleTap(); // 別の単発タップ
+        }
+        if (released) return;
+
+        ++inputGeneration;
+        activeView = view;
+        activePointerId = event.getPointerId(0);
+        downRawX = event.getRawX();
+        downRawY = event.getRawY();
+        downTime = event.getEventTime();
+        dragging = false;
+        longDelivered = false;
+        secondTap = doubleCandidate;
+        view.setPressed(true);
+        listener.onPress(downRawX, downRawY);
+
+        final long generation = inputGeneration;
+        pendingLongPress = () -> {
+            pendingLongPress = null;
+            if (!released && generation == inputGeneration && activeView != null
+                    && !dragging && !longDelivered) deliverLongPress();
+        };
+        mainHandler.postAtTime(pendingLongPress, downTime + ViewConfiguration.getLongPressTimeout());
+    }
+
+    private void handleMove(MotionEvent event) {
+        int index = event.findPointerIndex(activePointerId);
+        if (index < 0) {
+            cancelPending();
+            return;
+        }
+        if (longDelivered) return;
+        float x = event.getRawX(index);
+        float y = event.getRawY(index);
+        if (!dragging && !within(x, y, downRawX, downRawY, touchSlopPx)) {
+            clearLongPress();
+            clearSingleTap();
+            secondTap = false;
+            dragging = true;
+            activeView.setPressed(false);
+            listener.onDragStart(downRawX, downRawY);
+        }
+        if (dragging) listener.onDragMove(x, y);
+    }
+
+    private void handleUp(MotionEvent event) {
+        int index = event.findPointerIndex(activePointerId);
+        if (index < 0) {
+            cancelPending();
+            return;
+        }
+        // 最終位置も検査し、MOVEが省略された場合の誤タップを防ぐ。
+        handleMove(event);
+        if (activeView == null) return;
+        if (!dragging && !longDelivered
+                && event.getEventTime() - downTime >= ViewConfiguration.getLongPressTimeout()) {
+            deliverLongPress();
+        }
+        final View completedView = activeView;
+        final boolean wasDrag = dragging;
+        final boolean wasLong = longDelivered;
+        final boolean wasSecond = secondTap;
+        final float x = downRawX;
+        final float y = downRawY;
+        resetPress();
+
+        if (wasDrag) {
+            listener.onDragEnd(false);
+        }
+        listener.onInteractionFinished();
+        if (wasDrag || wasLong || released) return;
+        if (wasSecond) {
+            listener.onDoubleTap();
+            return;
+        }
+
+        pendingTapView = completedView;
+        firstTapX = x;
+        firstTapY = y;
+        firstUpTime = event.getEventTime();
+        final long generation = inputGeneration;
+        pendingSingleTap = () -> {
+            if (!released && generation == inputGeneration) confirmSingleTap();
+        };
+        mainHandler.postAtTime(pendingSingleTap,
+                firstUpTime + ViewConfiguration.getDoubleTapTimeout());
+    }
+
+    private void deliverLongPress() {
+        clearLongPress();
+        clearSingleTap();
+        secondTap = false;
+        longDelivered = true;
+        activeView.setPressed(false);
+        // 標準の長押しアクセシビリティ経路も同じコールバックに接続する。
+        activeView.performLongClick();
+    }
+
+    private void confirmSingleTap() {
+        View view = pendingTapView;
+        clearSingleTap();
+        if (view != null && !released && view.isAttachedToWindow()) {
+            // OnClickListenerを通す。onSingleTapと二重に呼ばない。
+            view.performClick();
+        }
+    }
+
+    private static boolean within(float x, float y, float baseX, float baseY, int slop) {
+        float dx = x - baseX;
+        float dy = y - baseY;
+        return dx * dx + dy * dy <= (float) slop * slop;
+    }
+
+    private void clearSingleTap() {
+        if (pendingSingleTap != null) mainHandler.removeCallbacks(pendingSingleTap);
+        pendingSingleTap = null;
+        pendingTapView = null;
+    }
+
+    private void clearLongPress() {
+        if (pendingLongPress != null) mainHandler.removeCallbacks(pendingLongPress);
+        pendingLongPress = null;
+    }
+
+    private void resetPress() {
+        clearLongPress();
+        if (activeView != null) activeView.setPressed(false);
+        activeView = null;
+        activePointerId = -1;
+        dragging = false;
+        longDelivered = false;
+        secondTap = false;
+    }
+
+    public void cancelPending() {
+        boolean hadInput = activeView != null || pendingTapView != null;
+        boolean wasDrag = dragging;
+        ++inputGeneration;
+        clearSingleTap();
+        resetPress();
+        if (wasDrag) listener.onDragEnd(true);
+        if (hadInput) {
+            listener.onInteractionFinished();
+            listener.onCancel();
+        }
+    }
+
+    public void release() {
+        if (released) return;
+        released = true;
+        // 停止時は遅延処理を全解除してからViewを外す。
+        ++inputGeneration;
+        clearSingleTap();
+        resetPress();
+    }
+}

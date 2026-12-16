@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gesture_single">TAP</string>
+    <string name="gesture_double">2TAP</string>
+    <string name="gesture_long">HOLD</string>
+    <string name="gesture_drag">MOVE</string>
+    <string name="gesture_cancel">CXL</string>
+</resources>
