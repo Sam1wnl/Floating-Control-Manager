@@ -109,6 +109,8 @@ public class MainActivity extends AppCompatActivity {
             default:
                 if (snapshot.lastStopReason == StopReason.START_FAILED) {
                     message = R.string.service_status_failed;
+                } else if (snapshot.lastStopReason == StopReason.WINDOW_FAILED) {
+                    message = R.string.service_status_window_failed;
                 } else if (snapshot.lastStopReason == StopReason.PERMISSION_REVOKED) {
                     message = R.string.service_status_permission_lost;
                 } else {

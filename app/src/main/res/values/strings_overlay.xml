@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="overlay_collapsed_label">FC</string>
+    <string name="overlay_collapsed_description">フローティングコントロール（縮小状態）</string>
+    <string name="service_status_window_failed">サービス状態：停止中（ウィンドウ表示に失敗）</string>
+</resources>

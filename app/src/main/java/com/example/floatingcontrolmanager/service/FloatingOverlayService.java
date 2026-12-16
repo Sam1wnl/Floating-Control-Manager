@@ -3,6 +3,7 @@ package com.example.floatingcontrolmanager.service;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.IBinder;
 import android.util.Log;
@@ -14,6 +15,7 @@ import com.example.floatingcontrolmanager.model.RuntimeSnapshot;
 import com.example.floatingcontrolmanager.model.ServiceStatus;
 import com.example.floatingcontrolmanager.model.StopReason;
 import com.example.floatingcontrolmanager.permission.OverlayPermissionManager;
+import com.example.floatingcontrolmanager.overlay.OverlayController;
 
 public final class FloatingOverlayService extends Service {
     private static final String TAG = "FloatingOverlayService";
@@ -25,6 +27,7 @@ public final class FloatingOverlayService extends Service {
     private RuntimeStateStore store;
     private NotificationHelper notificationHelper;
     private OverlayPermissionManager permissionManager;
+    private OverlayController overlayController;
     private long sessionId;
     private boolean foregroundStarted;
     private boolean terminating;
@@ -85,8 +88,20 @@ public final class FloatingOverlayService extends Service {
                 return;
             }
 
-            // Commit 05でOverlayController.show()を追加し、表示成功後にCOLLAPSEDを公開する。
-            store.publishRunning(sessionId, OverlayState.HIDDEN, 0);
+            try {
+                overlayController = new OverlayController(this);
+                if (!overlayController.show()) {
+                    requestStop(StopReason.WINDOW_FAILED);
+                    return;
+                }
+            } catch (RuntimeException ex) {
+                Log.e(TAG, "Overlay creation failed", ex);
+                requestStop(permissionManager.isGranted()
+                        ? StopReason.WINDOW_FAILED : StopReason.PERMISSION_REVOKED);
+                return;
+            }
+            // addView成功後のみRUNNING / COLLAPSEDへ移行。
+            store.publishRunning(sessionId, OverlayState.COLLAPSED, 0);
             Log.i(TAG, "Service running: " + sessionId);
         } catch (RuntimeException ex) {
             Log.e(TAG, "Foreground service start failed", ex);
@@ -100,9 +115,37 @@ public final class FloatingOverlayService extends Service {
         stopReason = reason;
         if (sessionId != 0) store.publishStopping(sessionId, reason);
         try {
+            releaseOverlay();
             releaseForeground();
         } finally {
             stopSelf();
+        }
+    }
+
+    private void releaseOverlay() {
+        if (overlayController == null) return;
+        try {
+            overlayController.release();
+            overlayController = null;
+        } catch (RuntimeException ex) {
+            Log.e(TAG, "Overlay removal failed; will retry onDestroy", ex);
+            stopReason = StopReason.WINDOW_FAILED;
+        }
+    }
+
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (terminating || overlayController == null) return;
+        try {
+            if (!permissionManager.isGranted()) {
+                requestStop(StopReason.PERMISSION_REVOKED);
+                return;
+            }
+            overlayController.refreshLayout();
+        } catch (RuntimeException ex) {
+            Log.e(TAG, "Overlay update failed", ex);
+            requestStop(permissionManager.isGranted()
+                    ? StopReason.WINDOW_FAILED : StopReason.PERMISSION_REVOKED);
         }
     }
 
@@ -116,6 +159,7 @@ public final class FloatingOverlayService extends Service {
 
     @Override public void onDestroy() {
         try {
+            releaseOverlay();
             releaseForeground();
         } finally {
             if (sessionId != 0) {

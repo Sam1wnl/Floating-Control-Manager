@@ -3,7 +3,7 @@
     <string name="service_section_title">サービス管理</string>
     <string name="service_status_stopped">サービス状態：停止中</string>
     <string name="service_status_starting">サービス状態：開始処理中</string>
-    <string name="service_status_running">サービス状態：実行中（表示機能は未実装）</string>
+    <string name="service_status_running">サービス状態：実行中（縮小表示）</string>
     <string name="service_status_stopping">サービス状態：停止処理中</string>
     <string name="service_status_failed">サービス状態：停止中（開始失敗）</string>
     <string name="service_status_permission_lost">サービス状態：停止中（表示権限なし）</string>
