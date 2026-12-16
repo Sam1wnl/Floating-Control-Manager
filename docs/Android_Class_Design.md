@@ -3,12 +3,21 @@
 | 項目 | 内容 |
 |---|---|
 | 文書番号 | AND-DES-002 |
-| 版数 | 1.0（実装前・設計案） |
-| 作成日 | 2026-12-16 |
+| 版数 | 1.1（パッケージ名確定） |
+| 作成日 / 改訂日 | 2026-12-16 / 2026-12-16 |
 | 対応仕様 | Android_Requirements.md / AND-REQ-001 v1.0 |
 | 開発環境 | Android Studio / Java / XML / Android View |
 | 対象 | minSdk 31 / compileSdk 36 / targetSdk 36 |
 | 配置予定 | `docs/Android_Class_Design.md` |
+| プロジェクト名 | FloatingControlManager |
+| namespace / applicationId | `com.example.floatingcontrolmanager` |
+
+### 改訂履歴
+
+| 版 | 変更内容 |
+|---|---|
+| 1.0 | 初版（クラス設計、試験対応、コミット計画） |
+| 1.1 | パッケージ名を確定し、構成・名称を修正。クラスの責務・機能要求は変更なし |
 
 ## 1. 設計方針
 
@@ -19,7 +28,7 @@
 - UI と実行状態はメインスレッドに直列化する。位置計算などは Android View に依存しないテスト可能な部品とする。
 - Overlay は一つのルート View を使い、展開・縮小で内容とサイズを変更する。状態ごとに Window を追加しない。
 - 設定は SharedPreferences、実行中の状態は同一プロセス内のストアに保持する。Service の実行フラグを永続化しない。
-- パッケージ名 `com.example.floatingcontrol` は仮。アプリ名、識別子、署名は実装開始時に確定する。
+- パッケージ名（基底パッケージ、namespace、applicationId）は `com.example.floatingcontrolmanager` に統一する。署名は配布時に確定する。
 
 ### 1.1 システム構成
 
@@ -55,7 +64,7 @@ flowchart TD
 ```text
 app/src/main/
 ├── AndroidManifest.xml
-├── java/com/example/floatingcontrol/
+├── java/com/example/floatingcontrolmanager/
 │   ├── FloatingControlApplication.java
 │   ├── ui/
 │   │   ├── MainActivity.java
