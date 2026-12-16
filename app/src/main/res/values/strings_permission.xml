@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="overlay_permission_title">オーバーレイ権限</string>
+    <string name="overlay_permission_description">他のアプリの上にフローティングUIを表示するには、Androidの設定で表示を許可してください。</string>
+    <string name="overlay_permission_granted">権限状態：許可済み</string>
+    <string name="overlay_permission_denied">権限状態：未許可</string>
+    <string name="overlay_permission_open_settings">権限設定を開く</string>
+    <string name="overlay_permission_settings_error">設定画面を開けませんでした。端末の設定から権限を確認してください。</string>
+</resources>

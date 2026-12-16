@@ -5,13 +5,13 @@ plugins {
 android {
     namespace = "com.example.floatingcontrolmanager"
     compileSdk {
-        version = release(37)
+        version = release(36)
     }
 
     defaultConfig {
         applicationId = "com.example.floatingcontrolmanager"
         minSdk = 31
-        targetSdk = 37
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
 
