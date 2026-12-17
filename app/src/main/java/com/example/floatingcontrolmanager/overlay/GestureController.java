@@ -1,17 +1,21 @@
 package com.example.floatingcontrolmanager.overlay;
 
 import android.content.Context;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 
 /**
- * 単指ジェスチャーの識別。画面の移動・展開は行わない。
+ * 単指ジェスチャーの識別と、ドラッグ中の追跡指の維持。
+ * 画面の移動・展開は行わない。
  * 全メソッドをメインスレッドで呼び出す。
  */
 public final class GestureController implements View.OnTouchListener {
+    private static final String TAG = "OverlayGesture";
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final int touchSlopPx;
     private final int doubleTapSlopPx;
@@ -47,13 +51,23 @@ public final class GestureController implements View.OnTouchListener {
                 if (activePointerId != -1) handleMove(event);
                 break;
             case MotionEvent.ACTION_UP:
-                if (activePointerId != -1) handleUp(event);
+                if (activePointerId != -1) {
+                    if (Build.VERSION.SDK_INT >= 33
+                            && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
+                        cancelPending();
+                    } else {
+                        handleUp(event);
+                    }
+                }
                 break;
             case MotionEvent.ACTION_CANCEL:
-            case MotionEvent.ACTION_POINTER_DOWN:
-            case MotionEvent.ACTION_POINTER_UP:
-                // Commit07で追加指の追跡を実装する。それまでは安全に操作を中止。
                 cancelPending();
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                handlePointerDown(event);
+                break;
+            case MotionEvent.ACTION_POINTER_UP:
+                handlePointerUp(event);
                 break;
             default:
                 break;
@@ -99,9 +113,46 @@ public final class GestureController implements View.OnTouchListener {
         mainHandler.postAtTime(pendingLongPress, downTime + ViewConfiguration.getLongPressTimeout());
     }
 
+    private void handlePointerDown(MotionEvent event) {
+        if (activePointerId == -1) return;
+        if (event.findPointerIndex(activePointerId) < 0) {
+            cancelPending();
+            return;
+        }
+
+        // 複数指の入力を単発・ダブルタップ・長押しと認識しない。
+        clearSingleTap();
+        clearLongPress();
+        secondTap = false;
+        if (!dragging) {
+            // DRAGGINGでない場合は操作そのものを中止し、新しいDOWNまで待つ。
+            cancelPending();
+            Log.d(TAG, "MULTI_TOUCH_CANCEL");
+            return;
+        }
+        // 既にドラッグ中なら、追加指の座標は一切使用しない。
+        Log.d(TAG, "EXTRA_POINTER_IGNORED id=" + event.getPointerId(event.getActionIndex()));
+    }
+
+    private void handlePointerUp(MotionEvent event) {
+        if (activePointerId == -1) return;
+        int liftedId = event.getPointerId(event.getActionIndex());
+        if (liftedId == activePointerId || event.findPointerIndex(activePointerId) < 0) {
+            Log.d(TAG, "ACTIVE_POINTER_UP id=" + activePointerId);
+            // 残った指に操作を引き継がない。後続MOVE/UPは消費のみ。
+            cancelPending();
+        } else {
+            Log.d(TAG, "EXTRA_POINTER_UP id=" + liftedId);
+        }
+    }
+
     private void handleMove(MotionEvent event) {
         int index = event.findPointerIndex(activePointerId);
         if (index < 0) {
+            cancelPending();
+            return;
+        }
+        if (event.getPointerCount() > 1 && !dragging) {
             cancelPending();
             return;
         }

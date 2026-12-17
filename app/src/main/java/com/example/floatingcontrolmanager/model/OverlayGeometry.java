@@ -1,16 +1,11 @@
 package com.example.floatingcontrolmanager.model;
 
-/** 画面座標とサイズ（px）を保持する不変オブジェクト。 */
+/** FCの画面上の位置とサイズ（px）。 */
 public final class OverlayGeometry {
-    public final int x;
-    public final int y;
-    public final int width;
-    public final int height;
+    public final int x, y, width, height;
 
     public OverlayGeometry(int x, int y, int width, int height) {
-        if (width <= 0 || height <= 0) {
-            throw new IllegalArgumentException("Overlay dimensions must be positive");
-        }
+        if (width <= 0 || height <= 0) throw new IllegalArgumentException("Invalid size");
         this.x = x;
         this.y = y;
         this.width = width;

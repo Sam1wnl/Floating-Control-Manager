@@ -1,130 +1,101 @@
 package com.example.floatingcontrolmanager.overlay;
 
 import android.content.Context;
-import android.graphics.Insets;
 import android.graphics.PixelFormat;
-import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.os.Looper;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
-import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.view.WindowMetrics;
 
+import com.example.floatingcontrolmanager.model.AvailableBounds;
 import com.example.floatingcontrolmanager.model.OverlayGeometry;
 
-/**
- * WindowManagerを直接操作する唯一のクラス。
- * 表示するViewは最大1個とし、メインスレッドからのみ操作する。
- */
+/** WindowManagerへの追加・更新・削除を一元管理する。 */
 public final class OverlayWindowManager {
-    private static final int SAFE_INSET_TYPES =
-            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
-
     private final Context windowContext;
     private final WindowManager manager;
-    private View attachedView;
+    private View view;
     private WindowManager.LayoutParams params;
     private boolean added;
 
     public OverlayWindowManager(Context context) {
-        checkMainThread();
-        DisplayManager displays = context.getSystemService(DisplayManager.class);
-        Display display = displays.getDisplay(Display.DEFAULT_DISPLAY);
-        if (display == null) throw new IllegalStateException("Primary display unavailable");
+        Display display = context.getSystemService(DisplayManager.class)
+                .getDisplay(Display.DEFAULT_DISPLAY);
+        if (display == null) throw new IllegalStateException("Default display unavailable");
         windowContext = context.createDisplayContext(display)
                 .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
         manager = windowContext.getSystemService(WindowManager.class);
     }
 
-    public Context getWindowContext() {
-        return windowContext;
-    }
+    public Context getWindowContext() { return windowContext; }
+    public boolean isAttached() { return added; }
 
-    /** Commit 08/12でDisplayBoundsProviderに抽出・拡張する予定。 */
-    public Rect getAvailableBounds() {
+    public void attach(View target, OverlayGeometry geometry, int opacityPercent,
+                       AvailableBounds bounds) {
         checkMainThread();
-        WindowMetrics metrics = manager.getCurrentWindowMetrics();
-        Rect bounds = new Rect(metrics.getBounds());
-        Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(SAFE_INSET_TYPES);
-        bounds.inset(insets.left, insets.top, insets.right, insets.bottom);
-        if (bounds.isEmpty()) throw new IllegalStateException("Overlay bounds unavailable");
-        return bounds;
-    }
-
-    public void attach(View view, OverlayGeometry geometry, int opacityPercent) {
-        checkMainThread();
-        if (attachedView != null) throw new IllegalStateException("Overlay already managed");
-        WindowManager.LayoutParams candidate = new WindowManager.LayoutParams(
+        if (added) return;
+        if (view != null) throw new IllegalStateException("Previous window not removed");
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(
                 geometry.width, geometry.height,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
-        candidate.gravity = Gravity.TOP | Gravity.LEFT;
-        candidate.setFitInsetsTypes(SAFE_INSET_TYPES);
-        candidate.setFitInsetsIgnoringVisibility(true);
-        writeGeometry(candidate, geometry, opacityPercent);
-        attachedView = view;
-        params = candidate;
+        p.gravity = Gravity.TOP | Gravity.LEFT;
+        p.setFitInsetsTypes(DisplayBoundsProvider.SAFE_INSET_TYPES);
+        p.setFitInsetsIgnoringVisibility(true);
+        applyGeometry(p, geometry, opacityPercent, bounds);
+        view = target;
+        params = p;
         try {
-            manager.addView(view, candidate);
+            manager.addView(target, p);
             added = true;
-        } catch (RuntimeException exception) {
-            // addViewが途中まで成功していた場合も同じViewを解放する。
-            try {
-                detach();
-            } catch (RuntimeException cleanupError) {
-                exception.addSuppressed(cleanupError);
-            }
-            throw exception;
+        } catch (RuntimeException ex) {
+            try { detach(); } catch (RuntimeException cleanup) { ex.addSuppressed(cleanup); }
+            throw ex;
         }
     }
 
-    public void update(OverlayGeometry geometry, int opacityPercent) {
+    public void update(OverlayGeometry geometry, int opacityPercent, AvailableBounds bounds) {
         checkMainThread();
-        if (!isAttached()) throw new IllegalStateException("Overlay is not added");
-        writeGeometry(params, geometry, opacityPercent);
-        manager.updateViewLayout(attachedView, params);
+        if (!added) return;
+        WindowManager.LayoutParams next = new WindowManager.LayoutParams();
+        next.copyFrom(params);
+        applyGeometry(next, geometry, opacityPercent, bounds);
+        if (next.x == params.x && next.y == params.y && next.width == params.width
+                && next.height == params.height && next.alpha == params.alpha) return;
+        manager.updateViewLayout(view, next);
+        params = next;
     }
 
-    private void writeGeometry(WindowManager.LayoutParams target,
-                               OverlayGeometry geometry, int opacityPercent) {
-        Rect safe = getAvailableBounds();
-        // LayoutParamsのx/yは安全領域の左上からの相対位置。
-        target.width = Math.min(geometry.width, safe.width());
-        target.height = Math.min(geometry.height, safe.height());
-        target.x = Math.max(0, Math.min(geometry.x - safe.left, safe.width() - target.width));
-        target.y = Math.max(0, Math.min(geometry.y - safe.top, safe.height() - target.height));
-        target.alpha = Math.max(50, Math.min(100, opacityPercent)) / 100f;
-    }
-
-    public boolean isAttached() {
-        checkMainThread();
-        // addView成功直後はisAttachedToWindowがまだfalseの場合がある。
-        return added && attachedView != null;
+    private static void applyGeometry(WindowManager.LayoutParams p, OverlayGeometry geometry,
+                                      int opacityPercent, AvailableBounds bounds) {
+        // Gravity.TOP|LEFTかつfitInsets指定時、LayoutParamsは安全領域の左上が原点。
+        p.x = geometry.x - bounds.left;
+        p.y = geometry.y - bounds.top;
+        p.width = geometry.width;
+        p.height = geometry.height;
+        p.alpha = Math.max(0, Math.min(100, opacityPercent)) / 100f;
     }
 
     public void detach() {
         checkMainThread();
-        View view = attachedView;
         if (view == null) return;
         try {
             manager.removeViewImmediate(view);
-        } catch (IllegalArgumentException exception) {
-            // 既にWindowManagerから削除された場合だけ成功扱いにする。
-            if (view.getParent() != null || view.isAttachedToWindow()) throw exception;
+        } catch (IllegalArgumentException ex) {
+            if (view.getParent() != null || view.isAttachedToWindow()) throw ex;
         }
-        attachedView = null;
+        view = null;
         params = null;
         added = false;
     }
 
     private static void checkMainThread() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            throw new IllegalStateException("Window operations must run on main thread");
+            throw new IllegalStateException("Window operation must run on main thread");
         }
     }
 }

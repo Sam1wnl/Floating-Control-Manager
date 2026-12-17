@@ -2,8 +2,8 @@ package com.example.floatingcontrolmanager.service;
 
 import android.app.Service;
 import android.content.Intent;
-import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
+import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
 import android.util.Log;
@@ -89,18 +89,15 @@ public final class FloatingOverlayService extends Service {
             }
 
             try {
-                overlayController = new OverlayController(this);
+                overlayController = new OverlayController(this, this::handleOverlayFailure);
                 if (!overlayController.show()) {
                     requestStop(StopReason.WINDOW_FAILED);
                     return;
                 }
             } catch (RuntimeException ex) {
-                Log.e(TAG, "Overlay creation failed", ex);
-                requestStop(permissionManager.isGranted()
-                        ? StopReason.WINDOW_FAILED : StopReason.PERMISSION_REVOKED);
+                handleOverlayFailure(ex);
                 return;
             }
-            // addView成功後のみRUNNING / COLLAPSEDへ移行。
             store.publishRunning(sessionId, OverlayState.COLLAPSED, 0);
             Log.i(TAG, "Service running: " + sessionId);
         } catch (RuntimeException ex) {
@@ -122,30 +119,35 @@ public final class FloatingOverlayService extends Service {
         }
     }
 
+    private void handleOverlayFailure(RuntimeException ex) {
+        Log.e(TAG, "Overlay operation failed", ex);
+        requestStop(permissionManager.isGranted()
+                ? StopReason.WINDOW_FAILED : StopReason.PERMISSION_REVOKED);
+    }
+
     private void releaseOverlay() {
         if (overlayController == null) return;
         try {
             overlayController.release();
             overlayController = null;
         } catch (RuntimeException ex) {
-            Log.e(TAG, "Overlay removal failed; will retry onDestroy", ex);
+            Log.e(TAG, "Overlay release failed", ex);
             stopReason = StopReason.WINDOW_FAILED;
+            // onDestroyで再試行するため参照を保持する。
         }
     }
 
     @Override public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (terminating || overlayController == null) return;
+        if (!permissionManager.isGranted()) {
+            requestStop(StopReason.PERMISSION_REVOKED);
+            return;
+        }
         try {
-            if (!permissionManager.isGranted()) {
-                requestStop(StopReason.PERMISSION_REVOKED);
-                return;
-            }
             overlayController.refreshLayout();
         } catch (RuntimeException ex) {
-            Log.e(TAG, "Overlay update failed", ex);
-            requestStop(permissionManager.isGranted()
-                    ? StopReason.WINDOW_FAILED : StopReason.PERMISSION_REVOKED);
+            handleOverlayFailure(ex);
         }
     }
 

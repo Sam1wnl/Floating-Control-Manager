@@ -1,0 +1,38 @@
+package com.example.floatingcontrolmanager.overlay;
+
+import com.example.floatingcontrolmanager.model.AvailableBounds;
+import com.example.floatingcontrolmanager.model.OverlayGeometry;
+
+/** Android APIに依存しない画面座標の計算。 */
+public final class GeometryCalculator {
+    private GeometryCalculator() {}
+
+    public static OverlayGeometry defaultGeometry(AvailableBounds bounds, int sizePx, int marginPx) {
+        if (sizePx <= 0 || marginPx < 0) throw new IllegalArgumentException("Invalid size or margin");
+        return bounded((long) bounds.left + marginPx, (long) bounds.top + marginPx,
+                sizePx, sizePx, bounds);
+    }
+
+    public static OverlayGeometry move(OverlayGeometry initial, float deltaX, float deltaY,
+                                       AvailableBounds bounds) {
+        if (!Float.isFinite(deltaX) || !Float.isFinite(deltaY)) {
+            throw new IllegalArgumentException("Invalid drag delta");
+        }
+        // DOWN時点の位置から計算し、途中で丸め誤差を積み重ねない。
+        return bounded(Math.round(initial.x + (double) deltaX),
+                Math.round(initial.y + (double) deltaY), initial.width, initial.height, bounds);
+    }
+
+    public static OverlayGeometry clamp(OverlayGeometry candidate, AvailableBounds bounds) {
+        return bounded(candidate.x, candidate.y, candidate.width, candidate.height, bounds);
+    }
+
+    private static OverlayGeometry bounded(long x, long y, int width, int height,
+                                           AvailableBounds bounds) {
+        int w = Math.min(width, bounds.width());
+        int h = Math.min(height, bounds.height());
+        int clampedX = (int) Math.max(bounds.left, Math.min(x, (long) bounds.right - w));
+        int clampedY = (int) Math.max(bounds.top, Math.min(y, (long) bounds.bottom - h));
+        return new OverlayGeometry(clampedX, clampedY, w, h);
+    }
+}
