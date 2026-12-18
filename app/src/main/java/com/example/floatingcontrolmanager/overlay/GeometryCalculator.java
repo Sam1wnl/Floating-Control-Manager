@@ -27,6 +27,17 @@ public final class GeometryCalculator {
         return bounded(candidate.x, candidate.y, candidate.width, candidate.height, bounds);
     }
 
+    /** アイコンの左端・右端から安全領域の端までの距離を比較する。同距離は左。 */
+    public static OverlayGeometry nearestHorizontalEdge(OverlayGeometry current,
+                                                        AvailableBounds bounds) {
+        OverlayGeometry safe = clamp(current, bounds);
+        long leftDistance = (long) safe.x - bounds.left;
+        int rightX = bounds.right - safe.width;
+        long rightDistance = (long) rightX - safe.x;
+        int x = leftDistance <= rightDistance ? bounds.left : rightX;
+        return new OverlayGeometry(x, safe.y, safe.width, safe.height);
+    }
+
     private static OverlayGeometry bounded(long x, long y, int width, int height,
                                            AvailableBounds bounds) {
         int w = Math.min(width, bounds.width());

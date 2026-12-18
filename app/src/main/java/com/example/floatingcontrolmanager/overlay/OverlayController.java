@@ -5,6 +5,7 @@ import android.util.Log;
 
 import com.example.floatingcontrolmanager.R;
 import com.example.floatingcontrolmanager.model.AvailableBounds;
+import com.example.floatingcontrolmanager.model.InteractionState;
 import com.example.floatingcontrolmanager.model.OverlayGeometry;
 import com.example.floatingcontrolmanager.util.DensityUtils;
 import java.util.function.Consumer;
@@ -16,12 +17,16 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     private final DisplayBoundsProvider boundsProvider;
     private final Consumer<RuntimeException> onWindowFailure;
     private final OverlayStateMachine stateMachine = new OverlayStateMachine();
+    private final SnapAnimator snapAnimator = new SnapAnimator();
     private FloatingOverlayView view;
     private GestureController gesture;
     private AvailableBounds bounds;
     private OverlayGeometry geometry, dragStartGeometry;
     private float downRawX, downRawY;
     private boolean released;
+    // Commit13で設定値を接続する。現時点の既定値はON。
+    private boolean snapEnabled = true;
+    private boolean snapPending;
 
     public OverlayController(Context context, Consumer<RuntimeException> onWindowFailure) {
         windowManager = new OverlayWindowManager(context);
@@ -44,6 +49,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
 
     public void refreshLayout() {
         if (released || !windowManager.isAttached()) return;
+        cancelSnap();
         if (gesture != null) gesture.cancelPending();
         stateMachine.finishInteraction();
         dragStartGeometry = null;
@@ -65,7 +71,12 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         geometry = next;
     }
 
-    @Override public void onPress(float rawX, float rawY) { stateMachine.beginPress(); }
+    @Override public void onPress(float rawX, float rawY) {
+        if (released) return;
+        // ACTION_DOWNで吸着を停止。次のドラッグは最後に反映したgeometryから始める。
+        cancelSnap();
+        stateMachine.beginPress();
+    }
     @Override public void onSingleTap() { report("SINGLE_TAP", R.string.gesture_single); }
     @Override public void onDoubleTap() { report("DOUBLE_TAP", R.string.gesture_double); }
     @Override public void onLongPress() { report("LONG_PRESS", R.string.gesture_long); }
@@ -96,15 +107,65 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     @Override public void onDragEnd(boolean cancelled) {
+        // GestureControllerはこの後onInteractionFinishedを呼ぶ。
+        // DRAGGINGのままbeginSnapしないよう、正常終了だけ予約する。
+        snapPending = !released && !cancelled && snapEnabled && dragStartGeometry != null
+                && stateMachine.getInteractionState() == InteractionState.DRAGGING;
         dragStartGeometry = null;
         Log.d(TAG, cancelled ? "DRAG_CANCEL" : "DRAG_END");
     }
 
     @Override public void onInteractionFinished() {
         dragStartGeometry = null;
+        boolean shouldSnap = snapPending;
+        snapPending = false;
+        if (released) return;
         stateMachine.finishInteraction();
+        if (shouldSnap) startSnap();
     }
-    @Override public void onCancel() { report("CANCEL", R.string.gesture_cancel); }
+
+    @Override public void onCancel() {
+        cancelSnap();
+        report("CANCEL", R.string.gesture_cancel);
+    }
+
+    private void startSnap() {
+        if (released || !windowManager.isAttached() || !snapEnabled) return;
+        try {
+            bounds = boundsProvider.getAvailableBounds();
+            OverlayGeometry from = GeometryCalculator.clamp(geometry, bounds);
+            updateGeometry(from);
+            OverlayGeometry to = GeometryCalculator.nearestHorizontalEdge(from, bounds);
+            if (!stateMachine.beginSnap()) return;
+            Log.d(TAG, "SNAP_START x=" + from.x + " -> " + to.x);
+            snapAnimator.start(from, to, next -> {
+                if (released || stateMachine.getInteractionState() != InteractionState.SNAPPING) return;
+                try {
+                    updateGeometry(next);
+                } catch (RuntimeException ex) {
+                    cancelSnap();
+                    onWindowFailure.accept(ex);
+                }
+            }, () -> {
+                if (released || stateMachine.getInteractionState() != InteractionState.SNAPPING) return;
+                stateMachine.finishInteraction();
+                Log.d(TAG, "SNAP_END x=" + geometry.x);
+            });
+        } catch (RuntimeException ex) {
+            cancelSnap();
+            onWindowFailure.accept(ex);
+        }
+    }
+
+    private void cancelSnap() {
+        snapPending = false;
+        boolean wasSnapping = stateMachine.getInteractionState() == InteractionState.SNAPPING;
+        snapAnimator.cancel();
+        if (wasSnapping) {
+            stateMachine.finishInteraction();
+            Log.d(TAG, "SNAP_CANCEL");
+        }
+    }
 
     private void report(String event, int stringId) {
         if (released || view == null) return;
@@ -114,6 +175,8 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
 
     public void release() {
         released = true;
+        cancelSnap();
+        snapAnimator.release();
         dragStartGeometry = null;
         if (gesture != null) gesture.release();
         if (view != null) view.clearListeners();
