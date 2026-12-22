@@ -1,28 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/bg_floating_collapsed">
-
-    <FrameLayout
-        android:id="@+id/collapsed_overlay_content"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:clickable="true"
-        android:longClickable="true"
-        android:focusable="true"
-        android:contentDescription="@string/overlay_collapsed_description">
-
-        <TextView
-            android:id="@+id/overlay_gesture_label"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:gravity="center"
-            android:text="@string/overlay_collapsed_label"
-            android:textColor="#FFFFFF"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            android:maxLines="1"
-            android:importantForAccessibility="no"/>
-    </FrameLayout>
+    android:layout_height="match_parent">
+    <include layout="@layout/view_overlay_collapsed"/>
+    <include layout="@layout/view_overlay_expanded"/>
 </FrameLayout>

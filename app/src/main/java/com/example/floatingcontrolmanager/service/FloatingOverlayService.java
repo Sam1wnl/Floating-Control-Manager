@@ -89,7 +89,9 @@ public final class FloatingOverlayService extends Service {
             }
 
             try {
-                overlayController = new OverlayController(this, this::handleOverlayFailure);
+                overlayController = new OverlayController(this, this::handleOverlayFailure,
+                        () -> requestStop(StopReason.USER_OVERLAY),
+                        (state, count) -> store.publishOverlay(sessionId, state, count));
                 if (!overlayController.show()) {
                     requestStop(StopReason.WINDOW_FAILED);
                     return;

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="overlay_panel_title">FC コントロール</string>
+    <string name="overlay_panel_editing">FC 編集モード</string>
+    <string name="overlay_header_description">パネル。タップで縮小、長押しで編集、ドラッグで移動</string>
+    <string name="overlay_header_editing_description">編集中。ドラッグで移動、編集完了ボタンで終了</string>
+    <string name="overlay_count_format">操作回数：%1$d</string>
+    <string name="overlay_operation_button">操作する</string>
+    <string name="overlay_collapse">縮小</string>
+    <string name="overlay_edit_done">編集完了</string>
+    <string name="overlay_close">閉じる</string>
+    <string name="overlay_resize_placeholder">サイズ変更（次回実装） ↘</string>
+    <string name="overlay_state_collapsed">縮小</string>
+    <string name="overlay_state_expanded">展開</string>
+    <string name="overlay_state_editing">編集中</string>
+    <string name="overlay_state_hidden">非表示</string>
+    <string name="overlay_running_detail">サービス状態：実行中（%1$s）\n操作回数：%2$d</string>
+</resources>

@@ -38,8 +38,21 @@ public final class GeometryCalculator {
         return new OverlayGeometry(x, safe.y, safe.width, safe.height);
     }
 
-    private static OverlayGeometry bounded(long x, long y, int width, int height,
+    public static OverlayGeometry withSize(OverlayGeometry current, int width, int height,
                                            AvailableBounds bounds) {
+        return clamp(new OverlayGeometry(current.x, current.y, width, height), bounds);
+    }
+
+    /** 表示サイズを維持して、安全領域左上の余白位置へ戻す。 */
+    public static OverlayGeometry resetPosition(OverlayGeometry current, AvailableBounds bounds,
+                                                int marginPx) {
+        if (marginPx < 0) throw new IllegalArgumentException("Invalid margin");
+        return bounded((long) bounds.left + marginPx, (long) bounds.top + marginPx,
+                current.width, current.height, bounds);
+    }
+
+    private static OverlayGeometry bounded(long x, long y, int width, int height,
+                                            AvailableBounds bounds) {
         int w = Math.min(width, bounds.width());
         int h = Math.min(height, bounds.height());
         int clampedX = (int) Math.max(bounds.left, Math.min(x, (long) bounds.right - w));

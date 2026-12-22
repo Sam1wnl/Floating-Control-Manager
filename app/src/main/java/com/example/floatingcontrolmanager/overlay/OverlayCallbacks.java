@@ -4,6 +4,18 @@ package com.example.floatingcontrolmanager.overlay;
 public final class OverlayCallbacks {
     private OverlayCallbacks() {}
 
+    public interface ViewListener {
+        void onChildPress();
+        void onCollapseClicked();
+        void onEditDoneClicked();
+        void onCloseClicked();
+        void onOperationClicked();
+    }
+
+    public interface RuntimeListener {
+        void onChanged(com.example.floatingcontrolmanager.model.OverlayState state, int operationCount);
+    }
+
     public interface GestureListener {
         void onPress(float rawX, float rawY);
         void onSingleTap();

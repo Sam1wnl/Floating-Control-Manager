@@ -3,19 +3,23 @@ package com.example.floatingcontrolmanager.overlay;
 import android.content.Context;
 import android.util.Log;
 
-import com.example.floatingcontrolmanager.R;
 import com.example.floatingcontrolmanager.model.AvailableBounds;
 import com.example.floatingcontrolmanager.model.InteractionState;
 import com.example.floatingcontrolmanager.model.OverlayGeometry;
+import com.example.floatingcontrolmanager.model.OverlayState;
 import com.example.floatingcontrolmanager.util.DensityUtils;
 import java.util.function.Consumer;
 
 /** 表示・位置更新・解放とジェスチャー通知の統括。 */
-public final class OverlayController implements OverlayCallbacks.GestureListener {
+public final class OverlayController implements OverlayCallbacks.GestureListener, OverlayCallbacks.ViewListener {
     private static final String TAG = "OverlayGesture";
     private final OverlayWindowManager windowManager;
     private final DisplayBoundsProvider boundsProvider;
     private final Consumer<RuntimeException> onWindowFailure;
+    private final Runnable onClose;
+    private final OverlayCallbacks.RuntimeListener runtimeListener;
+    private int operationCount;
+    private float expandedWidthDp = 280f, expandedHeightDp = 220f;
     private final OverlayStateMachine stateMachine = new OverlayStateMachine();
     private final SnapAnimator snapAnimator = new SnapAnimator();
     private FloatingOverlayView view;
@@ -28,10 +32,13 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     private boolean snapEnabled = true;
     private boolean snapPending;
 
-    public OverlayController(Context context, Consumer<RuntimeException> onWindowFailure) {
+    public OverlayController(Context context, Consumer<RuntimeException> onWindowFailure,
+                             Runnable onClose, OverlayCallbacks.RuntimeListener runtimeListener) {
         windowManager = new OverlayWindowManager(context);
         boundsProvider = new DisplayBoundsProvider(windowManager.getWindowContext());
         this.onWindowFailure = onWindowFailure;
+        this.onClose = onClose;
+        this.runtimeListener = runtimeListener;
     }
 
     public boolean show() {
@@ -41,9 +48,10 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         geometry = GeometryCalculator.defaultGeometry(bounds, sizePx(), DensityUtils.dpToPx(16, density()));
         view = new FloatingOverlayView(windowManager.getWindowContext());
         gesture = new GestureController(windowManager.getWindowContext(), this);
-        view.bindListeners(this, gesture);
-        windowManager.attach(view, geometry, 100, bounds);
+        view.bindListeners(this, this, gesture);
         stateMachine.showCollapsed();
+        view.render(stateMachine.getDisplayState(), operationCount);
+        windowManager.attach(view, geometry, 100, bounds);
         return true;
     }
 
@@ -54,9 +62,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         stateMachine.finishInteraction();
         dragStartGeometry = null;
         bounds = boundsProvider.getAvailableBounds();
-        int size = sizePx();
-        updateGeometry(GeometryCalculator.clamp(
-                new OverlayGeometry(geometry.x, geometry.y, size, size), bounds));
+        updateGeometry(geometryForDisplayState());
     }
 
     private float density() {
@@ -64,6 +70,21 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     private int sizePx() { return Math.max(1, DensityUtils.dpToPx(56, density())); }
+
+    private OverlayGeometry geometryForDisplayState() {
+        boolean collapsed = stateMachine.getDisplayState() == OverlayState.COLLAPSED;
+        int width = collapsed ? sizePx() : Math.max(1, DensityUtils.dpToPx(expandedWidthDp, density()));
+        int height = collapsed ? sizePx() : Math.max(1, DensityUtils.dpToPx(expandedHeightDp, density()));
+        return GeometryCalculator.withSize(geometry, width, height, bounds);
+    }
+
+    private void renderDisplayChange() {
+        bounds = boundsProvider.getAvailableBounds();
+        updateGeometry(geometryForDisplayState());
+        view.render(stateMachine.getDisplayState(), operationCount);
+        runtimeListener.onChanged(stateMachine.getDisplayState(), operationCount);
+        Log.d(TAG, "DISPLAY_STATE " + stateMachine.getDisplayState());
+    }
 
     private void updateGeometry(OverlayGeometry next) {
         windowManager.update(next, 100, bounds);
@@ -77,9 +98,67 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         cancelSnap();
         stateMachine.beginPress();
     }
-    @Override public void onSingleTap() { report("SINGLE_TAP", R.string.gesture_single); }
-    @Override public void onDoubleTap() { report("DOUBLE_TAP", R.string.gesture_double); }
-    @Override public void onLongPress() { report("LONG_PRESS", R.string.gesture_long); }
+    @Override public void onSingleTap() {
+        if (released) return;
+        cancelSnap();
+        try {
+            if (stateMachine.toggleExpanded()) renderDisplayChange();
+            Log.d(TAG, "SINGLE_TAP");
+        } catch (RuntimeException ex) { onWindowFailure.accept(ex); }
+    }
+
+    @Override public void onDoubleTap() {
+        if (released) return;
+        cancelSnap();
+        if (stateMachine.getInteractionState() != InteractionState.IDLE) return;
+        try {
+            bounds = boundsProvider.getAvailableBounds();
+            updateGeometry(GeometryCalculator.resetPosition(geometry, bounds,
+                    DensityUtils.dpToPx(16, density())));
+            Log.d(TAG, "DOUBLE_TAP_RESET");
+        } catch (RuntimeException ex) { onWindowFailure.accept(ex); }
+    }
+
+    @Override public void onLongPress() {
+        if (released) return;
+        cancelSnap();
+        try {
+            if (stateMachine.enterEditing()) renderDisplayChange();
+            Log.d(TAG, "LONG_PRESS");
+        } catch (RuntimeException ex) { onWindowFailure.accept(ex); }
+    }
+
+    @Override public void onChildPress() {
+        if (!released) cancelSnap();
+    }
+
+    @Override public void onCollapseClicked() {
+        if (released || stateMachine.getDisplayState() != OverlayState.EXPANDED) return;
+        onSingleTap();
+    }
+
+    @Override public void onEditDoneClicked() {
+        if (released) return;
+        cancelSnap();
+        try {
+            if (stateMachine.finishEditing()) renderDisplayChange();
+        } catch (RuntimeException ex) { onWindowFailure.accept(ex); }
+    }
+
+    @Override public void onOperationClicked() {
+        if (released || stateMachine.getDisplayState() != OverlayState.EXPANDED
+                || stateMachine.getInteractionState() != InteractionState.IDLE) return;
+        try {
+            if (operationCount < Integer.MAX_VALUE) operationCount++;
+            view.render(stateMachine.getDisplayState(), operationCount);
+            runtimeListener.onChanged(stateMachine.getDisplayState(), operationCount);
+            Log.d(TAG, "OPERATION_COUNT " + operationCount);
+        } catch (RuntimeException ex) { onWindowFailure.accept(ex); }
+    }
+
+    @Override public void onCloseClicked() {
+        if (!released) onClose.run();
+    }
 
     @Override public void onDragStart(float rawX, float rawY) {
         if (released || !stateMachine.beginDrag()) return;
@@ -90,7 +169,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
             downRawX = rawX;
             downRawY = rawY;
             dragStartGeometry = geometry;
-            report("DRAG_START", R.string.gesture_drag);
+            report("DRAG_START");
         } catch (RuntimeException ex) {
             onWindowFailure.accept(ex);
         }
@@ -126,7 +205,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
 
     @Override public void onCancel() {
         cancelSnap();
-        report("CANCEL", R.string.gesture_cancel);
+        report("CANCEL");
     }
 
     private void startSnap() {
@@ -167,10 +246,10 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         }
     }
 
-    private void report(String event, int stringId) {
+    private void report(String event) {
         if (released || view == null) return;
         Log.d(TAG, event + " / " + stateMachine.getInteractionState());
-        view.showGestureResult(stringId);
+        // Commit10以降は操作ラベルではなくFCとパネルを常時表示する。
     }
 
     public void release() {

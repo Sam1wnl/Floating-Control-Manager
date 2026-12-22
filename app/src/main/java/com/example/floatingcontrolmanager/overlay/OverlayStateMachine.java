@@ -26,7 +26,9 @@ public final class OverlayStateMachine {
     }
 
     public boolean enterEditing() {
-        if (interactionState != InteractionState.IDLE) return false;
+        // 長押し成立時はまだ指が押下中。入力の終了まではPRESSINGを維持する。
+        if (interactionState != InteractionState.IDLE
+                && interactionState != InteractionState.PRESSING) return false;
         if (displayState != OverlayState.COLLAPSED && displayState != OverlayState.EXPANDED) return false;
         displayState = OverlayState.EDITING;
         return true;

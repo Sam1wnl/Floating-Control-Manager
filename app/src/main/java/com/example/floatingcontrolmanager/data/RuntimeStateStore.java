@@ -50,6 +50,14 @@ public final class RuntimeStateStore {
         set(new RuntimeSnapshot(ServiceStatus.RUNNING, state, count, id, null));
     }
 
+    public void publishOverlay(long id, OverlayState state, int count) {
+        checkMainThread();
+        if (snapshot.sessionId != id || snapshot.status != ServiceStatus.RUNNING
+                || state == OverlayState.HIDDEN || count < 0) return;
+        if (snapshot.overlayState == state && snapshot.operationCount == count) return;
+        set(new RuntimeSnapshot(ServiceStatus.RUNNING, state, count, id, null));
+    }
+
     public void publishStopping(long id, StopReason reason) {
         checkMainThread();
         if (snapshot.sessionId != id || snapshot.status == ServiceStatus.STOPPED) return;

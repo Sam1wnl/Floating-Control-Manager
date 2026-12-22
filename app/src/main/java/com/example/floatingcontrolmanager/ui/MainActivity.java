@@ -2,7 +2,6 @@ package com.example.floatingcontrolmanager.ui;
 
 import android.Manifest;
 import android.content.ActivityNotFoundException;
-import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -109,15 +108,25 @@ public class MainActivity extends AppCompatActivity {
             default:
                 if (snapshot.lastStopReason == StopReason.START_FAILED) {
                     message = R.string.service_status_failed;
-                } else if (snapshot.lastStopReason == StopReason.WINDOW_FAILED) {
-                    message = R.string.service_status_window_failed;
                 } else if (snapshot.lastStopReason == StopReason.PERMISSION_REVOKED) {
                     message = R.string.service_status_permission_lost;
                 } else {
                     message = R.string.service_status_stopped;
                 }
         }
-        serviceStatusText.setText(message);
+        if (snapshot.status == ServiceStatus.RUNNING) {
+            int stateLabel;
+            switch (snapshot.overlayState) {
+                case COLLAPSED: stateLabel = R.string.overlay_state_collapsed; break;
+                case EXPANDED: stateLabel = R.string.overlay_state_expanded; break;
+                case EDITING: stateLabel = R.string.overlay_state_editing; break;
+                default: stateLabel = R.string.overlay_state_hidden;
+            }
+            serviceStatusText.setText(getString(R.string.overlay_running_detail,
+                    getString(stateLabel), snapshot.operationCount));
+        } else {
+            serviceStatusText.setText(message);
+        }
         startButton.setEnabled(snapshot.status == ServiceStatus.STOPPED);
         stopButton.setEnabled(snapshot.status == ServiceStatus.RUNNING);
         refreshPermissionStatus();

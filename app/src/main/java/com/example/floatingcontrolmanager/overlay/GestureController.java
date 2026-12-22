@@ -79,18 +79,20 @@ public final class GestureController implements View.OnTouchListener {
     private void handleDown(View view, MotionEvent event) {
         if (activePointerId != -1) cancelPending();
 
+        boolean wasAttached = view.isAttachedToWindow();
         // 前回のタップが近い位置かつ制限時間内なら、2回目として予約する。
         long elapsed = event.getEventTime() - firstUpTime;
         boolean doubleCandidate = pendingTapView == view
                 && elapsed >= 0 && elapsed < ViewConfiguration.getDoubleTapTimeout()
                 && within(event.getRawX(), event.getRawY(),
-                firstTapX, firstTapY, doubleTapSlopPx);
+                          firstTapX, firstTapY, doubleTapSlopPx);
         if (doubleCandidate) {
             clearSingleTap();
         } else if (pendingTapView != null) {
             confirmSingleTap(); // 別の単発タップ
         }
-        if (released) return;
+        // 前の確定タップで現在の入力先が非表示になった場合は、新しいDOWNまで待つ。
+        if (released || (wasAttached && (!view.isAttachedToWindow() || !view.isShown()))) return;
 
         ++inputGeneration;
         activeView = view;
@@ -182,6 +184,8 @@ public final class GestureController implements View.OnTouchListener {
         if (!dragging && !longDelivered
                 && event.getEventTime() - downTime >= ViewConfiguration.getLongPressTimeout()) {
             deliverLongPress();
+            // 長押しで画面切替・Service停止が起きると、CANCELが再入する場合がある。
+            if (activeView == null || released) return;
         }
         final View completedView = activeView;
         final boolean wasDrag = dragging;
