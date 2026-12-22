@@ -24,6 +24,10 @@ public final class OverlayCallbacks {
         void onDragStart(float downRawX, float downRawY);
         void onDragMove(float rawX, float rawY);
         void onDragEnd(boolean cancelled);
+        // 既存のジェスチャー試験用Recorderとの互換を維持する。
+        default void onResizeStart(float downRawX, float downRawY) {}
+        default void onResizeMove(float rawX, float rawY) {}
+        default void onResizeEnd(boolean cancelled) {}
         void onInteractionFinished();
         void onCancel();
     }

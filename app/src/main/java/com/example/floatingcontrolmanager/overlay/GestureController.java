@@ -25,6 +25,14 @@ public final class GestureController implements View.OnTouchListener {
     private float downRawX, downRawY;
     private long downTime;
     private View activeView;
+    private View resizeTarget;
+    private boolean resizeInput;
+
+    /** ハンドルだけリサイズ入力へ振り分ける。bind/clear時に設定する。 */
+    public void setResizeTarget(View target) {
+        if (resizeTarget != target && activeView != null && resizeInput) cancelPending();
+        resizeTarget = target;
+    }
     private boolean dragging, longDelivered, secondTap, released;
 
     private View pendingTapView;
@@ -79,14 +87,15 @@ public final class GestureController implements View.OnTouchListener {
     private void handleDown(View view, MotionEvent event) {
         if (activePointerId != -1) cancelPending();
 
+        boolean forResize = view == resizeTarget;
         boolean wasAttached = view.isAttachedToWindow();
         // 前回のタップが近い位置かつ制限時間内なら、2回目として予約する。
         long elapsed = event.getEventTime() - firstUpTime;
-        boolean doubleCandidate = pendingTapView == view
+        boolean doubleCandidate = !forResize && pendingTapView == view
                 && elapsed >= 0 && elapsed < ViewConfiguration.getDoubleTapTimeout()
                 && within(event.getRawX(), event.getRawY(),
                           firstTapX, firstTapY, doubleTapSlopPx);
-        if (doubleCandidate) {
+        if (forResize || doubleCandidate) {
             clearSingleTap();
         } else if (pendingTapView != null) {
             confirmSingleTap(); // 別の単発タップ
@@ -96,6 +105,7 @@ public final class GestureController implements View.OnTouchListener {
 
         ++inputGeneration;
         activeView = view;
+        resizeInput = forResize;
         activePointerId = event.getPointerId(0);
         downRawX = event.getRawX();
         downRawY = event.getRawY();
@@ -105,6 +115,8 @@ public final class GestureController implements View.OnTouchListener {
         secondTap = doubleCandidate;
         view.setPressed(true);
         listener.onPress(downRawX, downRawY);
+        // ハンドルはtap/longPressなし。touch slop後にリサイズだけ開始する。
+        if (released || activeView == null || resizeInput) return;
 
         final long generation = inputGeneration;
         pendingLongPress = () -> {
@@ -167,9 +179,13 @@ public final class GestureController implements View.OnTouchListener {
             secondTap = false;
             dragging = true;
             activeView.setPressed(false);
-            listener.onDragStart(downRawX, downRawY);
+            if (resizeInput) listener.onResizeStart(downRawX, downRawY);
+            else listener.onDragStart(downRawX, downRawY);
         }
-        if (dragging) listener.onDragMove(x, y);
+        if (dragging) {
+            if (resizeInput) listener.onResizeMove(x, y);
+            else listener.onDragMove(x, y);
+        }
     }
 
     private void handleUp(MotionEvent event) {
@@ -181,7 +197,7 @@ public final class GestureController implements View.OnTouchListener {
         // 最終位置も検査し、MOVEが省略された場合の誤タップを防ぐ。
         handleMove(event);
         if (activeView == null) return;
-        if (!dragging && !longDelivered
+        if (!resizeInput && !dragging && !longDelivered
                 && event.getEventTime() - downTime >= ViewConfiguration.getLongPressTimeout()) {
             deliverLongPress();
             // 長押しで画面切替・Service停止が起きると、CANCELが再入する場合がある。
@@ -189,6 +205,7 @@ public final class GestureController implements View.OnTouchListener {
         }
         final View completedView = activeView;
         final boolean wasDrag = dragging;
+        final boolean wasResize = resizeInput;
         final boolean wasLong = longDelivered;
         final boolean wasSecond = secondTap;
         final float x = downRawX;
@@ -196,10 +213,11 @@ public final class GestureController implements View.OnTouchListener {
         resetPress();
 
         if (wasDrag) {
-            listener.onDragEnd(false);
+            if (wasResize) listener.onResizeEnd(false);
+            else listener.onDragEnd(false);
         }
         listener.onInteractionFinished();
-        if (wasDrag || wasLong || released) return;
+        if (wasResize || wasDrag || wasLong || released) return;
         if (wasSecond) {
             listener.onDoubleTap();
             return;
@@ -258,6 +276,7 @@ public final class GestureController implements View.OnTouchListener {
         if (activeView != null) activeView.setPressed(false);
         activeView = null;
         activePointerId = -1;
+        resizeInput = false;
         dragging = false;
         longDelivered = false;
         secondTap = false;
@@ -266,10 +285,14 @@ public final class GestureController implements View.OnTouchListener {
     public void cancelPending() {
         boolean hadInput = activeView != null || pendingTapView != null;
         boolean wasDrag = dragging;
+        boolean wasResize = resizeInput;
         ++inputGeneration;
         clearSingleTap();
         resetPress();
-        if (wasDrag) listener.onDragEnd(true);
+        if (wasDrag) {
+            if (wasResize) listener.onResizeEnd(true);
+            else listener.onDragEnd(true);
+        }
         if (hadInput) {
             listener.onInteractionFinished();
             listener.onCancel();
@@ -279,6 +302,7 @@ public final class GestureController implements View.OnTouchListener {
     public void release() {
         if (released) return;
         released = true;
+        resizeTarget = null;
         // 停止時は遅延処理を全解除してからViewを外す。
         ++inputGeneration;
         clearSingleTap();

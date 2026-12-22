@@ -51,6 +51,25 @@ public final class GeometryCalculator {
                 current.width, current.height, bounds);
     }
 
+    /** 右下ハンドルからのサイズ変更。原則左上固定、最小サイズのため必要な場合のみ位置補正。 */
+    public static OverlayGeometry resize(OverlayGeometry initial, float deltaX, float deltaY,
+                                         AvailableBounds bounds, int minWidthPx, int minHeightPx) {
+        if (!Float.isFinite(deltaX) || !Float.isFinite(deltaY)
+                || minWidthPx <= 0 || minHeightPx <= 0) {
+            throw new IllegalArgumentException("Invalid resize input");
+        }
+        int minW = Math.min(minWidthPx, bounds.width());
+        int minH = Math.min(minHeightPx, bounds.height());
+        // 最小サイズだけは確保できるように左上を制限する。
+        int x = Math.max(bounds.left, Math.min(initial.x, bounds.right - minW));
+        int y = Math.max(bounds.top, Math.min(initial.y, bounds.bottom - minH));
+        long wantedW = Math.round(initial.width + (double) deltaX);
+        long wantedH = Math.round(initial.height + (double) deltaY);
+        int width = (int) Math.max(minW, Math.min(wantedW, (long) bounds.right - x));
+        int height = (int) Math.max(minH, Math.min(wantedH, (long) bounds.bottom - y));
+        return new OverlayGeometry(x, y, width, height);
+    }
+
     private static OverlayGeometry bounded(long x, long y, int width, int height,
                                             AvailableBounds bounds) {
         int w = Math.min(width, bounds.width());

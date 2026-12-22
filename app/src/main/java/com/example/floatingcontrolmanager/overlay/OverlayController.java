@@ -19,7 +19,10 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     private final Runnable onClose;
     private final OverlayCallbacks.RuntimeListener runtimeListener;
     private int operationCount;
+    private static final float MIN_WIDTH_DP = 200f, MIN_HEIGHT_DP = 160f;
     private float expandedWidthDp = 280f, expandedHeightDp = 220f;
+    private OverlayGeometry resizeStartGeometry;
+    private float resizeDownX, resizeDownY, resizeDensity;
     private final OverlayStateMachine stateMachine = new OverlayStateMachine();
     private final SnapAnimator snapAnimator = new SnapAnimator();
     private FloatingOverlayView view;
@@ -61,6 +64,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         if (gesture != null) gesture.cancelPending();
         stateMachine.finishInteraction();
         dragStartGeometry = null;
+        resizeStartGeometry = null;
         bounds = boundsProvider.getAvailableBounds();
         updateGeometry(geometryForDisplayState());
     }
@@ -194,8 +198,53 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         Log.d(TAG, cancelled ? "DRAG_CANCEL" : "DRAG_END");
     }
 
+    @Override public void onResizeStart(float rawX, float rawY) {
+        if (released || !stateMachine.beginResize()) return;
+        try {
+            bounds = boundsProvider.getAvailableBounds();
+            updateGeometry(GeometryCalculator.clamp(geometry, bounds));
+            resizeStartGeometry = geometry;
+            resizeDownX = rawX;
+            resizeDownY = rawY;
+            resizeDensity = density();
+            report("RESIZE_START");
+        } catch (RuntimeException ex) {
+            onWindowFailure.accept(ex);
+        }
+    }
+
+    @Override public void onResizeMove(float rawX, float rawY) {
+        if (released || resizeStartGeometry == null
+                || stateMachine.getInteractionState() != InteractionState.RESIZING) return;
+        try {
+            updateGeometry(GeometryCalculator.resize(resizeStartGeometry,
+                    rawX - resizeDownX, rawY - resizeDownY, bounds,
+                    Math.max(1, DensityUtils.dpToPx(MIN_WIDTH_DP, resizeDensity)),
+                    Math.max(1, DensityUtils.dpToPx(MIN_HEIGHT_DP, resizeDensity))));
+        } catch (RuntimeException ex) {
+            onWindowFailure.accept(ex);
+        }
+    }
+
+    @Override public void onResizeEnd(boolean cancelled) {
+        if (released || resizeStartGeometry == null) return;
+        // 正常終了・CANCELとも最後の有効サイズを維持。変化した軸だけ希望dpを更新する。
+        // 画面制約だけで一時的に縮んだ軸の希望サイズを失わない。
+        if (geometry.width != resizeStartGeometry.width) {
+            expandedWidthDp = Math.max(MIN_WIDTH_DP, DensityUtils.pxToDp(geometry.width, resizeDensity));
+        }
+        if (geometry.height != resizeStartGeometry.height) {
+            expandedHeightDp = Math.max(MIN_HEIGHT_DP, DensityUtils.pxToDp(geometry.height, resizeDensity));
+        }
+        resizeStartGeometry = null;
+        Log.d(TAG, (cancelled ? "RESIZE_CANCEL" : "RESIZE_END")
+                + " widthDp=" + expandedWidthDp + " heightDp=" + expandedHeightDp);
+        // リサイズ終了からは吸着しない。
+    }
+
     @Override public void onInteractionFinished() {
         dragStartGeometry = null;
+        resizeStartGeometry = null;
         boolean shouldSnap = snapPending;
         snapPending = false;
         if (released) return;
@@ -257,6 +306,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         cancelSnap();
         snapAnimator.release();
         dragStartGeometry = null;
+        resizeStartGeometry = null;
         if (gesture != null) gesture.release();
         if (view != null) view.clearListeners();
         stateMachine.hide();

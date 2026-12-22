@@ -15,7 +15,7 @@ import java.util.List;
 /** 同じルートView内で縮小・展開・編集の表示を切り替える。 */
 public final class FloatingOverlayView extends FrameLayout {
     private final FrameLayout collapsedContent;
-    private final View expandedContent;
+    private final View expandedContent, resizeFooter;
     private final TextView header, countLabel;
     private final View operationButton, collapseButton, closeButton, doneButton, resizeHandle;
     private final List<View> childButtons = new ArrayList<>();
@@ -34,6 +34,7 @@ public final class FloatingOverlayView extends FrameLayout {
         closeButton = findViewById(R.id.overlay_close_button);
         doneButton = findViewById(R.id.overlay_edit_done_button);
         resizeHandle = findViewById(R.id.overlay_resize_handle);
+        resizeFooter = findViewById(R.id.overlay_resize_footer);
         setMotionEventSplittingEnabled(false);
         ((android.view.ViewGroup) getChildAt(0)).setMotionEventSplittingEnabled(false);
         collapsedContent.setMotionEventSplittingEnabled(false);
@@ -60,6 +61,8 @@ public final class FloatingOverlayView extends FrameLayout {
         boundViewListener = viewListener;
         bindGestureArea(collapsedContent, listener, gesture);
         bindGestureArea(header, listener, gesture);
+        gesture.setResizeTarget(resizeHandle);
+        resizeHandle.setOnTouchListener(gesture);
         if (viewListener != null) {
             bindChildButton(operationButton, v -> viewListener.onOperationClicked());
             bindChildButton(collapseButton, v -> viewListener.onCollapseClicked());
@@ -105,12 +108,15 @@ public final class FloatingOverlayView extends FrameLayout {
         operationButton.setEnabled(state == OverlayState.EXPANDED);
         collapseButton.setVisibility(editing ? GONE : VISIBLE);
         doneButton.setVisibility(editing ? VISIBLE : GONE);
+        resizeFooter.setVisibility(editing ? VISIBLE : GONE);
         resizeHandle.setVisibility(editing ? VISIBLE : GONE);
     }
 
     public void clearListeners() {
         clearGestureArea(collapsedContent);
         clearGestureArea(header);
+        clearGestureArea(resizeHandle);
+        if (boundGesture != null) boundGesture.setResizeTarget(null);
         for (View button : childButtons) {
             button.setOnTouchListener(null);
             button.setOnClickListener(null);
