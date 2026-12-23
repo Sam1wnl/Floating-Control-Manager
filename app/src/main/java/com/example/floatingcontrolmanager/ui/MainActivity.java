@@ -2,6 +2,7 @@ package com.example.floatingcontrolmanager.ui;
 
 import android.Manifest;
 import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -68,6 +69,8 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.permission_settings_button)
                 .setOnClickListener(v -> openOverlayPermissionSettings());
+        findViewById(R.id.overlay_settings_button).setOnClickListener(v ->
+                startActivity(new Intent(this, SettingsActivity.class)));
         startButton.setOnClickListener(v -> onStartClicked());
         stopButton.setOnClickListener(v -> onStopClicked());
         notificationButton.setOnClickListener(v -> requestNotificationPermission());

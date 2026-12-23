@@ -86,5 +86,12 @@
             android:layout_marginTop="8dp"
             android:minHeight="48dp"
             android:text="@string/notification_permission_request" />
+        <Button
+            android:id="@+id/overlay_settings_button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:layout_marginTop="16dp"
+            android:text="@string/overlay_settings_title" />
     </LinearLayout>
 </ScrollView>

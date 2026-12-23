@@ -2,6 +2,8 @@ package com.example.floatingcontrolmanager.overlay;
 
 import com.example.floatingcontrolmanager.model.AvailableBounds;
 import com.example.floatingcontrolmanager.model.DisplaySnapshot;
+import com.example.floatingcontrolmanager.model.OverlaySettings;
+import com.example.floatingcontrolmanager.model.OverlayState;
 import com.example.floatingcontrolmanager.util.DensityUtils;
 import com.example.floatingcontrolmanager.model.OverlayGeometry;
 
@@ -85,6 +87,17 @@ public final class GeometryCalculator {
         int width = Math.max(1, DensityUtils.dpToPx(widthDp, newDisplay.density));
         int height = Math.max(1, DensityUtils.dpToPx(heightDp, newDisplay.density));
         return bounded(Math.round(x), Math.round(y), width, height, next);
+    }
+
+    /** 保存値を現在の領域と密度で復元する。 */
+    public static OverlayGeometry restore(OverlaySettings settings, OverlayState state,
+                                           AvailableBounds bounds,float density) {
+        boolean collapsed=state==OverlayState.COLLAPSED;
+        int w=Math.max(1,DensityUtils.dpToPx(collapsed?56f:settings.expandedWidthDp,density));
+        int h=Math.max(1,DensityUtils.dpToPx(collapsed?56f:settings.expandedHeightDp,density));
+        long x=(long)bounds.left+DensityUtils.dpToPx(settings.positionXDp,density);
+        long y=(long)bounds.top+DensityUtils.dpToPx(settings.positionYDp,density);
+        return bounded(x,y,w,h,bounds);
     }
 
     private static OverlayGeometry bounded(long x, long y, int width, int height,

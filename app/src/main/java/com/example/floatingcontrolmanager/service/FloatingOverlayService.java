@@ -10,6 +10,7 @@ import android.util.Log;
 
 import com.example.floatingcontrolmanager.FloatingControlApplication;
 import com.example.floatingcontrolmanager.data.RuntimeStateStore;
+import com.example.floatingcontrolmanager.data.SettingsRepository;
 import com.example.floatingcontrolmanager.model.OverlayState;
 import com.example.floatingcontrolmanager.model.RuntimeSnapshot;
 import com.example.floatingcontrolmanager.model.ServiceStatus;
@@ -25,6 +26,7 @@ public final class FloatingOverlayService extends Service {
     public static final String EXTRA_SESSION_ID = "session_id";
 
     private RuntimeStateStore store;
+    private SettingsRepository repository;
     private NotificationHelper notificationHelper;
     private OverlayPermissionManager permissionManager;
     private OverlayController overlayController;
@@ -36,6 +38,7 @@ public final class FloatingOverlayService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         store = ((FloatingControlApplication) getApplication()).getRuntimeStateStore();
+        repository = ((FloatingControlApplication) getApplication()).getSettingsRepository();
         notificationHelper = new NotificationHelper(this);
         permissionManager = new OverlayPermissionManager(this);
     }
@@ -89,7 +92,7 @@ public final class FloatingOverlayService extends Service {
             }
 
             try {
-                overlayController = new OverlayController(this, this::handleOverlayFailure,
+                overlayController = new OverlayController(this, repository, this::handleOverlayFailure,
                         () -> requestStop(StopReason.USER_OVERLAY),
                         (state, count) -> store.publishOverlay(sessionId, state, count));
                 if (!overlayController.show()) {
@@ -130,7 +133,9 @@ public final class FloatingOverlayService extends Service {
     private void releaseOverlay() {
         if (overlayController == null) return;
         try {
-            overlayController.release();
+            overlayController.release(stopReason == StopReason.USER_MAIN
+                    || stopReason == StopReason.USER_NOTIFICATION || stopReason == StopReason.USER_OVERLAY
+                    || stopReason == StopReason.SYSTEM_DESTROYED);
             overlayController = null;
         } catch (RuntimeException ex) {
             Log.e(TAG, "Overlay release failed", ex);

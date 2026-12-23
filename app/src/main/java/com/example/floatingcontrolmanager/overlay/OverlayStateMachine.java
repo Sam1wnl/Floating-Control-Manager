@@ -66,6 +66,14 @@ public final class OverlayStateMachine {
 
     public void finishInteraction() { interactionState = InteractionState.IDLE; }
 
+    /** 全設定初期化。表示中のみ縮小へ戻す。 */
+    public boolean resetCollapsed() {
+        if (displayState == OverlayState.HIDDEN) return false;
+        finishInteraction();
+        displayState = OverlayState.COLLAPSED;
+        return true;
+    }
+
     public void hide() {
         finishInteraction();
         displayState = OverlayState.HIDDEN;

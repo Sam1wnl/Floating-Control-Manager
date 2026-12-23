@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="overlay_settings_title">FCの設定</string>
+    <string name="overlay_snap_setting">画面端への自動吸着</string>
+    <string name="overlay_opacity_format">透明度：%1$d%%</string>
+    <string name="overlay_opacity_default">透明度：100%</string>
+    <string name="overlay_opacity_description">FCの不透明度（50～100パーセント）</string>
+    <string name="overlay_reset_title">全設定を初期化</string>
+    <string name="overlay_reset_message">位置・パネルサイズ・透明度・吸着設定を初期値に戻します。表示中のパネルは縮小されます。</string>
+    <string name="overlay_reset_confirm">初期化</string>
+    <string name="overlay_settings_back">戻る</string>
+</resources>

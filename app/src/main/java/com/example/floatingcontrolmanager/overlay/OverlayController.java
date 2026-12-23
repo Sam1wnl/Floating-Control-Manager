@@ -3,6 +3,8 @@ package com.example.floatingcontrolmanager.overlay;
 import android.content.Context;
 import android.util.Log;
 
+import com.example.floatingcontrolmanager.data.SettingsRepository;
+import com.example.floatingcontrolmanager.model.OverlaySettings;
 import com.example.floatingcontrolmanager.model.AvailableBounds;
 import com.example.floatingcontrolmanager.model.DisplaySnapshot;
 import com.example.floatingcontrolmanager.model.InteractionState;
@@ -15,6 +17,11 @@ import java.util.function.Consumer;
 public final class OverlayController implements OverlayCallbacks.GestureListener, OverlayCallbacks.ViewListener {
     private static final String TAG = "OverlayGesture";
     private final OverlayWindowManager windowManager;
+    private final SettingsRepository repository;
+    private final SettingsRepository.Listener settingsListener = this::onSettingsChanged;
+    private SettingsRepository.ChangeKind pendingReset;
+    private int opacityPercent = 100;
+    private boolean stopping;
     private final DisplayBoundsProvider boundsProvider;
     private final Consumer<RuntimeException> onWindowFailure;
     private final Runnable onClose;
@@ -33,12 +40,12 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     private OverlayGeometry geometry, dragStartGeometry;
     private float downRawX, downRawY;
     private boolean released, displayUnavailable;
-    // Commit13で設定値を接続する。現時点の既定値はON。
     private boolean snapEnabled = true;
     private boolean snapPending;
 
-    public OverlayController(Context context, Consumer<RuntimeException> onWindowFailure,
+    public OverlayController(Context context, SettingsRepository repository, Consumer<RuntimeException> onWindowFailure,
                              Runnable onClose, OverlayCallbacks.RuntimeListener runtimeListener) {
+        this.repository = repository;
         windowManager = new OverlayWindowManager(context);
         boundsProvider = new DisplayBoundsProvider(windowManager.getWindowContext());
         this.onWindowFailure = onWindowFailure;
@@ -51,16 +58,75 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         if (windowManager.isAttached()) return true;
         display = boundsProvider.getSnapshot();
         bounds = display.bounds;
-        geometry = GeometryCalculator.defaultGeometry(bounds, sizePx(), DensityUtils.dpToPx(16, density()));
+        OverlaySettings settings = repository.load();
+        expandedWidthDp = settings.expandedWidthDp;
+        expandedHeightDp = settings.expandedHeightDp;
+        opacityPercent = settings.opacityPercent;
+        snapEnabled = settings.snapEnabled;
+        geometry = GeometryCalculator.restore(settings, OverlayState.COLLAPSED, bounds, density());
         view = new FloatingOverlayView(windowManager.getWindowContext());
         gesture = new GestureController(windowManager.getWindowContext(), this);
         view.bindListeners(this, this, gesture);
         stateMachine.showCollapsed();
         view.render(stateMachine.getDisplayState(), operationCount);
-        windowManager.attach(view, geometry, 100, bounds);
+        windowManager.attach(view, geometry, opacityPercent, bounds);
         windowManager.schedulePlacementCheck(geometry);
         boundsProvider.startWatching(view, display, this::onDisplayChanged, this::onDisplayUnavailable, onWindowFailure);
+        repository.addListener(settingsListener);
         return true;
+    }
+
+    private void saveCurrentGeometry() {
+        if (released || stopping || pendingReset != null || displayUnavailable
+                || geometry == null || display == null || !windowManager.isAttached()) return;
+        persistGeometry();
+    }
+
+    private void persistGeometry() {
+        try {
+            repository.saveGeometry(geometry, bounds, density(), expandedWidthDp, expandedHeightDp);
+        } catch (RuntimeException ex) { Log.e(TAG, "Geometry save failed", ex); }
+    }
+
+    private void onSettingsChanged(OverlaySettings settings, SettingsRepository.ChangeKind kind) {
+        if (released || stopping || kind == SettingsRepository.ChangeKind.GEOMETRY) return;
+        try {
+            boolean disableSnap = snapEnabled && !settings.snapEnabled;
+            opacityPercent = settings.opacityPercent;
+            snapEnabled = settings.snapEnabled;
+            if (kind == SettingsRepository.ChangeKind.RESET_ALL
+                    || kind == SettingsRepository.ChangeKind.RESET_POSITION) {
+                // resetの書込みを、キャンセルによる旧座標保存で上書きしない。
+                if (pendingReset != SettingsRepository.ChangeKind.RESET_ALL) pendingReset = kind;
+                cancelDisplayInteraction();
+                if (pendingReset == SettingsRepository.ChangeKind.RESET_ALL) {
+                    expandedWidthDp = settings.expandedWidthDp;
+                    expandedHeightDp = settings.expandedHeightDp;
+                }
+                if (!displayUnavailable) applyPendingReset();
+            } else {
+                if (disableSnap) cancelSnap();
+                if (!displayUnavailable && geometry != null) updateGeometry(geometry);
+            }
+        } catch (RuntimeException ex) { onWindowFailure.accept(ex); }
+    }
+
+    private void applyPendingReset() {
+        if (pendingReset == null || displayUnavailable || released) return;
+        if (pendingReset == SettingsRepository.ChangeKind.RESET_ALL) {
+            stateMachine.resetCollapsed();
+            OverlaySettings defaults = repository.load();
+            expandedWidthDp = defaults.expandedWidthDp;
+            expandedHeightDp = defaults.expandedHeightDp;
+            updateGeometry(GeometryCalculator.restore(defaults, OverlayState.COLLAPSED, bounds, density()));
+            view.render(stateMachine.getDisplayState(), operationCount);
+            runtimeListener.onChanged(stateMachine.getDisplayState(), operationCount);
+        } else {
+            updateGeometry(GeometryCalculator.resetPosition(geometry, bounds,
+                    DensityUtils.dpToPx(16, density())));
+        }
+        Log.d(TAG, "SETTINGS_" + pendingReset);
+        pendingReset = null;
     }
 
     public void refreshLayout() {
@@ -106,6 +172,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
             view.bindListeners(this, this, gesture);
             view.render(stateMachine.getDisplayState(), operationCount);
         }
+        applyPendingReset();
         windowManager.schedulePlacementCheck(geometry);
         Log.d(TAG, "DISPLAY_CHANGED rotation=" + next.rotation
                 + " density=" + next.density + " bounds=" + bounds.width() + "x" + bounds.height()
@@ -133,7 +200,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     private void updateGeometry(OverlayGeometry next) {
-        windowManager.update(next, 100, bounds);
+        windowManager.update(next, opacityPercent, bounds);
         // WindowManager更新が成功したあとに自身の状態を更新する。
         geometry = next;
     }
@@ -158,8 +225,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         cancelSnap();
         if (stateMachine.getInteractionState() != InteractionState.IDLE) return;
         try {
-            updateGeometry(GeometryCalculator.resetPosition(geometry, bounds,
-                    DensityUtils.dpToPx(16, density())));
+            repository.resetPosition();
             Log.d(TAG, "DOUBLE_TAP_RESET");
         } catch (RuntimeException ex) { onWindowFailure.accept(ex); }
     }
@@ -234,7 +300,9 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         // DRAGGINGのままbeginSnapしないよう、正常終了だけ予約する。
         snapPending = !released && !cancelled && snapEnabled && dragStartGeometry != null
                 && stateMachine.getInteractionState() == InteractionState.DRAGGING;
+        boolean hadDrag = dragStartGeometry != null;
         dragStartGeometry = null;
+        if (hadDrag) saveCurrentGeometry();
         Log.d(TAG, cancelled ? "DRAG_CANCEL" : "DRAG_END");
     }
 
@@ -276,6 +344,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
             expandedHeightDp = Math.max(MIN_HEIGHT_DP, DensityUtils.pxToDp(geometry.height, resizeDensity));
         }
         resizeStartGeometry = null;
+        saveCurrentGeometry();
         Log.d(TAG, (cancelled ? "RESIZE_CANCEL" : "RESIZE_END")
                 + " widthDp=" + expandedWidthDp + " heightDp=" + expandedHeightDp);
         // リサイズ終了からは吸着しない。
@@ -315,6 +384,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
             }, () -> {
                 if (released || stateMachine.getInteractionState() != InteractionState.SNAPPING) return;
                 stateMachine.finishInteraction();
+                saveCurrentGeometry();
                 Log.d(TAG, "SNAP_END x=" + geometry.x);
             });
         } catch (RuntimeException ex) {
@@ -329,6 +399,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         snapAnimator.cancel();
         if (wasSnapping) {
             stateMachine.finishInteraction();
+            saveCurrentGeometry();
             Log.d(TAG, "SNAP_CANCEL");
         }
     }
@@ -339,7 +410,14 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         // Commit10以降は操作ラベルではなくFCとパネルを常時表示する。
     }
 
-    public void release() {
+    public void release(boolean save) {
+        if (!released) {
+            stopping = true;
+            repository.removeListener(settingsListener);
+            cancelDisplayInteraction();
+            if (save && pendingReset == null && !displayUnavailable && geometry != null
+                    && display != null && windowManager.isAttached()) persistGeometry();
+        }
         released = true;
         boundsProvider.stopWatching();
         cancelSnap();
