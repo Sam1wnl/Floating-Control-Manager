@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.os.Looper;
+import android.util.Log;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
@@ -19,6 +20,7 @@ public final class OverlayWindowManager {
     private View view;
     private WindowManager.LayoutParams params;
     private boolean added;
+    private Runnable placementCheck;
 
     public OverlayWindowManager(Context context) {
         Display display = context.getSystemService(DisplayManager.class)
@@ -66,6 +68,11 @@ public final class OverlayWindowManager {
         applyGeometry(next, geometry, opacityPercent, bounds);
         if (next.x == params.x && next.y == params.y && next.width == params.width
                 && next.height == params.height && next.alpha == params.alpha) return;
+        // 直後のユーザー操作で座標が変わった場合、古い診断は破棄。
+        if (placementCheck != null) {
+            view.removeCallbacks(placementCheck);
+            placementCheck = null;
+        }
         manager.updateViewLayout(view, next);
         params = next;
     }
@@ -80,9 +87,32 @@ public final class OverlayWindowManager {
         p.alpha = Math.max(0, Math.min(100, opacityPercent)) / 100f;
     }
 
+    /** 実測値を診断ログへ出す。OSの一時的な再配置を座標補正式に混ぜない。 */
+    public void schedulePlacementCheck(OverlayGeometry expected) {
+        if (view == null || !added) return;
+        if (placementCheck != null) view.removeCallbacks(placementCheck);
+        final View target = view;
+        placementCheck = () -> {
+            placementCheck = null;
+            if (!added || view != target || !target.isAttachedToWindow() || !target.isLaidOut()) return;
+            int[] position = new int[2];
+            target.getLocationOnScreen(position);
+            boolean matches = position[0] == expected.x && position[1] == expected.y
+                    && target.getWidth() == expected.width && target.getHeight() == expected.height;
+            Log.d("OverlayWindow", "WINDOW_PLACEMENT " + (matches ? "OK" : "DIFF")
+                    + " expected=" + expected.x + "," + expected.y + " " + expected.width + "x" + expected.height
+                    + " actual=" + position[0] + "," + position[1] + " " + target.getWidth() + "x" + target.getHeight());
+        };
+        view.postDelayed(placementCheck, 200L);
+    }
+
     public void detach() {
         checkMainThread();
         if (view == null) return;
+        if (placementCheck != null) {
+            view.removeCallbacks(placementCheck);
+            placementCheck = null;
+        }
         try {
             manager.removeViewImmediate(view);
         } catch (IllegalArgumentException ex) {

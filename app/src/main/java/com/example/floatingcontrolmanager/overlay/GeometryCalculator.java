@@ -1,6 +1,8 @@
 package com.example.floatingcontrolmanager.overlay;
 
 import com.example.floatingcontrolmanager.model.AvailableBounds;
+import com.example.floatingcontrolmanager.model.DisplaySnapshot;
+import com.example.floatingcontrolmanager.util.DensityUtils;
 import com.example.floatingcontrolmanager.model.OverlayGeometry;
 
 /** Android APIに依存しない画面座標の計算。 */
@@ -68,6 +70,21 @@ public final class GeometryCalculator {
         int width = (int) Math.max(minW, Math.min(wantedW, (long) bounds.right - x));
         int height = (int) Math.max(minH, Math.min(wantedH, (long) bounds.bottom - y));
         return new OverlayGeometry(x, y, width, height);
+    }
+
+    /** 安全領域相対dpを新画面へ移し、希望サイズを新密度で復元する。 */
+    public static OverlayGeometry reflow(OverlayGeometry current, DisplaySnapshot oldDisplay,
+                                         DisplaySnapshot newDisplay, float widthDp, float heightDp) {
+        if (!Float.isFinite(widthDp) || !Float.isFinite(heightDp) || widthDp <= 0 || heightDp <= 0) {
+            throw new IllegalArgumentException("Invalid desired size");
+        }
+        AvailableBounds old = oldDisplay.bounds, next = newDisplay.bounds;
+        double scale = (double) newDisplay.density / oldDisplay.density;
+        double x = next.left + ((long) current.x - old.left) * scale;
+        double y = next.top + ((long) current.y - old.top) * scale;
+        int width = Math.max(1, DensityUtils.dpToPx(widthDp, newDisplay.density));
+        int height = Math.max(1, DensityUtils.dpToPx(heightDp, newDisplay.density));
+        return bounded(Math.round(x), Math.round(y), width, height, next);
     }
 
     private static OverlayGeometry bounded(long x, long y, int width, int height,

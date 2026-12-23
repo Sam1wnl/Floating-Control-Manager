@@ -4,6 +4,7 @@ import android.content.Context;
 import android.util.Log;
 
 import com.example.floatingcontrolmanager.model.AvailableBounds;
+import com.example.floatingcontrolmanager.model.DisplaySnapshot;
 import com.example.floatingcontrolmanager.model.InteractionState;
 import com.example.floatingcontrolmanager.model.OverlayGeometry;
 import com.example.floatingcontrolmanager.model.OverlayState;
@@ -28,9 +29,10 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     private FloatingOverlayView view;
     private GestureController gesture;
     private AvailableBounds bounds;
+    private DisplaySnapshot display;
     private OverlayGeometry geometry, dragStartGeometry;
     private float downRawX, downRawY;
-    private boolean released;
+    private boolean released, displayUnavailable;
     // Commit13で設定値を接続する。現時点の既定値はON。
     private boolean snapEnabled = true;
     private boolean snapPending;
@@ -47,7 +49,8 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     public boolean show() {
         if (released) throw new IllegalStateException("OverlayController is released");
         if (windowManager.isAttached()) return true;
-        bounds = boundsProvider.getAvailableBounds();
+        display = boundsProvider.getSnapshot();
+        bounds = display.bounds;
         geometry = GeometryCalculator.defaultGeometry(bounds, sizePx(), DensityUtils.dpToPx(16, density()));
         view = new FloatingOverlayView(windowManager.getWindowContext());
         gesture = new GestureController(windowManager.getWindowContext(), this);
@@ -55,22 +58,62 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         stateMachine.showCollapsed();
         view.render(stateMachine.getDisplayState(), operationCount);
         windowManager.attach(view, geometry, 100, bounds);
+        windowManager.schedulePlacementCheck(geometry);
+        boundsProvider.startWatching(view, display, this::onDisplayChanged, this::onDisplayUnavailable, onWindowFailure);
         return true;
     }
 
     public void refreshLayout() {
         if (released || !windowManager.isAttached()) return;
+        boundsProvider.refresh();
+    }
+
+    private void cancelDisplayInteraction() {
         cancelSnap();
+        // CANCELで最後のリサイズ結果を確定してから新画面へ移す。
         if (gesture != null) gesture.cancelPending();
         stateMachine.finishInteraction();
         dragStartGeometry = null;
         resizeStartGeometry = null;
-        bounds = boundsProvider.getAvailableBounds();
-        updateGeometry(geometryForDisplayState());
+    }
+
+    private void onDisplayUnavailable() {
+        if (released) return;
+        displayUnavailable = true;
+        cancelDisplayInteraction();
+        Log.w(TAG, "DISPLAY_UNAVAILABLE");
+    }
+
+    private void onDisplayChanged(DisplaySnapshot next) {
+        if (released || !windowManager.isAttached()) return;
+        boolean recovered = displayUnavailable;
+        displayUnavailable = false;
+        if (!recovered && next.sameAs(display)) return;
+        DisplaySnapshot previous = display;
+        cancelDisplayInteraction();
+
+        boolean collapsed = stateMachine.getDisplayState() == OverlayState.COLLAPSED;
+        OverlayGeometry adjusted = GeometryCalculator.reflow(geometry, previous, next,
+                collapsed ? 56f : expandedWidthDp, collapsed ? 56f : expandedHeightDp);
+        display = next;
+        bounds = next.bounds;
+        updateGeometry(adjusted);
+        if (next.requiresReinflate(previous)) {
+            // XMLの固定dp/spとViewConfigurationのタッチしきい値も新密度に合わせる。
+            gesture.release();
+            view.reloadContent();
+            gesture = new GestureController(windowManager.getWindowContext(), this);
+            view.bindListeners(this, this, gesture);
+            view.render(stateMachine.getDisplayState(), operationCount);
+        }
+        windowManager.schedulePlacementCheck(geometry);
+        Log.d(TAG, "DISPLAY_CHANGED rotation=" + next.rotation
+                + " density=" + next.density + " bounds=" + bounds.width() + "x" + bounds.height()
+                + " geometry=" + geometry.x + "," + geometry.y + " " + geometry.width + "x" + geometry.height);
     }
 
     private float density() {
-        return windowManager.getWindowContext().getResources().getDisplayMetrics().density;
+        return display.density;
     }
 
     private int sizePx() { return Math.max(1, DensityUtils.dpToPx(56, density())); }
@@ -83,7 +126,6 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     private void renderDisplayChange() {
-        bounds = boundsProvider.getAvailableBounds();
         updateGeometry(geometryForDisplayState());
         view.render(stateMachine.getDisplayState(), operationCount);
         runtimeListener.onChanged(stateMachine.getDisplayState(), operationCount);
@@ -97,13 +139,13 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     @Override public void onPress(float rawX, float rawY) {
-        if (released) return;
+        if (released || displayUnavailable) return;
         // ACTION_DOWNで吸着を停止。次のドラッグは最後に反映したgeometryから始める。
         cancelSnap();
         stateMachine.beginPress();
     }
     @Override public void onSingleTap() {
-        if (released) return;
+        if (released || displayUnavailable) return;
         cancelSnap();
         try {
             if (stateMachine.toggleExpanded()) renderDisplayChange();
@@ -112,11 +154,10 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     @Override public void onDoubleTap() {
-        if (released) return;
+        if (released || displayUnavailable) return;
         cancelSnap();
         if (stateMachine.getInteractionState() != InteractionState.IDLE) return;
         try {
-            bounds = boundsProvider.getAvailableBounds();
             updateGeometry(GeometryCalculator.resetPosition(geometry, bounds,
                     DensityUtils.dpToPx(16, density())));
             Log.d(TAG, "DOUBLE_TAP_RESET");
@@ -124,7 +165,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     @Override public void onLongPress() {
-        if (released) return;
+        if (released || displayUnavailable) return;
         cancelSnap();
         try {
             if (stateMachine.enterEditing()) renderDisplayChange();
@@ -137,12 +178,12 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     @Override public void onCollapseClicked() {
-        if (released || stateMachine.getDisplayState() != OverlayState.EXPANDED) return;
+        if (released || displayUnavailable || stateMachine.getDisplayState() != OverlayState.EXPANDED) return;
         onSingleTap();
     }
 
     @Override public void onEditDoneClicked() {
-        if (released) return;
+        if (released || displayUnavailable) return;
         cancelSnap();
         try {
             if (stateMachine.finishEditing()) renderDisplayChange();
@@ -150,7 +191,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     @Override public void onOperationClicked() {
-        if (released || stateMachine.getDisplayState() != OverlayState.EXPANDED
+        if (released || displayUnavailable || stateMachine.getDisplayState() != OverlayState.EXPANDED
                 || stateMachine.getInteractionState() != InteractionState.IDLE) return;
         try {
             if (operationCount < Integer.MAX_VALUE) operationCount++;
@@ -165,9 +206,8 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     @Override public void onDragStart(float rawX, float rawY) {
-        if (released || !stateMachine.beginDrag()) return;
+        if (released || displayUnavailable || !stateMachine.beginDrag()) return;
         try {
-            bounds = boundsProvider.getAvailableBounds();
             updateGeometry(GeometryCalculator.clamp(geometry, bounds));
             // rawX/rawYはGestureControllerが保存したACTION_DOWN時点の値。
             downRawX = rawX;
@@ -180,7 +220,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     @Override public void onDragMove(float rawX, float rawY) {
-        if (released || dragStartGeometry == null) return;
+        if (released || displayUnavailable || dragStartGeometry == null) return;
         try {
             updateGeometry(GeometryCalculator.move(dragStartGeometry,
                     rawX - downRawX, rawY - downRawY, bounds));
@@ -199,9 +239,8 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     @Override public void onResizeStart(float rawX, float rawY) {
-        if (released || !stateMachine.beginResize()) return;
+        if (released || displayUnavailable || !stateMachine.beginResize()) return;
         try {
-            bounds = boundsProvider.getAvailableBounds();
             updateGeometry(GeometryCalculator.clamp(geometry, bounds));
             resizeStartGeometry = geometry;
             resizeDownX = rawX;
@@ -214,7 +253,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     @Override public void onResizeMove(float rawX, float rawY) {
-        if (released || resizeStartGeometry == null
+        if (released || displayUnavailable || resizeStartGeometry == null
                 || stateMachine.getInteractionState() != InteractionState.RESIZING) return;
         try {
             updateGeometry(GeometryCalculator.resize(resizeStartGeometry,
@@ -258,9 +297,8 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     private void startSnap() {
-        if (released || !windowManager.isAttached() || !snapEnabled) return;
+        if (released || displayUnavailable || !windowManager.isAttached() || !snapEnabled) return;
         try {
-            bounds = boundsProvider.getAvailableBounds();
             OverlayGeometry from = GeometryCalculator.clamp(geometry, bounds);
             updateGeometry(from);
             OverlayGeometry to = GeometryCalculator.nearestHorizontalEdge(from, bounds);
@@ -303,6 +341,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
 
     public void release() {
         released = true;
+        boundsProvider.stopWatching();
         cancelSnap();
         snapAnimator.release();
         dragStartGeometry = null;
@@ -316,5 +355,6 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
         view = null;
         geometry = null;
         bounds = null;
+        display = null;
     }
 }

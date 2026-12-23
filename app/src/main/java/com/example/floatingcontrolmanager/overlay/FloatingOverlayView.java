@@ -14,17 +14,28 @@ import java.util.List;
 
 /** 同じルートView内で縮小・展開・編集の表示を切り替える。 */
 public final class FloatingOverlayView extends FrameLayout {
-    private final FrameLayout collapsedContent;
-    private final View expandedContent, resizeFooter;
-    private final TextView header, countLabel;
-    private final View operationButton, collapseButton, closeButton, doneButton, resizeHandle;
+    private FrameLayout collapsedContent;
+    private View expandedContent, resizeFooter;
+    private TextView header, countLabel;
+    private View operationButton, collapseButton, closeButton, doneButton, resizeHandle;
     private final List<View> childButtons = new ArrayList<>();
     private GestureController boundGesture;
     private OverlayCallbacks.ViewListener boundViewListener;
 
     public FloatingOverlayView(Context context) {
         super(context);
-        LayoutInflater.from(context).inflate(R.layout.view_floating_overlay, this, true);
+        inflateContent();
+    }
+
+    /** 密度・文字サイズ変更時のみ子UIを作り直す。Windowのルートは維持。 */
+    public void reloadContent() {
+        clearListeners();
+        removeAllViews();
+        inflateContent();
+    }
+
+    private void inflateContent() {
+        LayoutInflater.from(getContext()).inflate(R.layout.view_floating_overlay, this, true);
         collapsedContent = findViewById(R.id.collapsed_overlay_content);
         expandedContent = findViewById(R.id.expanded_overlay_content);
         header = findViewById(R.id.overlay_panel_header);
