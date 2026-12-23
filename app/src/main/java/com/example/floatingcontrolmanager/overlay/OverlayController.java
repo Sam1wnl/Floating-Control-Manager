@@ -378,7 +378,7 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
                 try {
                     updateGeometry(next);
                 } catch (RuntimeException ex) {
-                    cancelSnap();
+                    // Serviceの共通停止で吸着を解除（異常時の途中保存を抑止）。
                     onWindowFailure.accept(ex);
                 }
             }, () -> {
@@ -388,7 +388,6 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
                 Log.d(TAG, "SNAP_END x=" + geometry.x);
             });
         } catch (RuntimeException ex) {
-            cancelSnap();
             onWindowFailure.accept(ex);
         }
     }

@@ -16,6 +16,7 @@ import com.example.floatingcontrolmanager.model.RuntimeSnapshot;
 import com.example.floatingcontrolmanager.model.ServiceStatus;
 import com.example.floatingcontrolmanager.model.StopReason;
 import com.example.floatingcontrolmanager.permission.OverlayPermissionManager;
+import com.example.floatingcontrolmanager.permission.OverlayPermissionRevokedException;
 import com.example.floatingcontrolmanager.overlay.OverlayController;
 
 public final class FloatingOverlayService extends Service {
@@ -96,13 +97,17 @@ public final class FloatingOverlayService extends Service {
                         () -> requestStop(StopReason.USER_OVERLAY),
                         (state, count) -> store.publishOverlay(sessionId, state, count));
                 if (!overlayController.show()) {
-                    requestStop(StopReason.WINDOW_FAILED);
+                    requestStop(permissionManager.isGranted()
+                            ? StopReason.WINDOW_FAILED : StopReason.PERMISSION_REVOKED);
                     return;
                 }
             } catch (RuntimeException ex) {
                 handleOverlayFailure(ex);
                 return;
             }
+            // show()と監視開始の間の取消も再確認する。
+            permissionManager.startWatching(() -> requestStop(StopReason.PERMISSION_REVOKED));
+            if (terminating) return;
             store.publishRunning(sessionId, OverlayState.COLLAPSED, 0);
             Log.i(TAG, "Service running: " + sessionId);
         } catch (RuntimeException ex) {
@@ -114,11 +119,18 @@ public final class FloatingOverlayService extends Service {
     public void requestStop(StopReason reason) {
         if (terminating) return;
         terminating = true;
-        stopReason = reason;
-        if (sessionId != 0) store.publishStopping(sessionId, reason);
+        // 取消とユーザー停止が同時に届いた場合も、許可を失った状態を優先。
+        stopReason = (reason == StopReason.USER_MAIN || reason == StopReason.USER_NOTIFICATION
+                || reason == StopReason.USER_OVERLAY) && !permissionManager.isGranted()
+                ? StopReason.PERMISSION_REVOKED : reason;
+        if (sessionId != 0) store.publishStopping(sessionId, stopReason);
         try {
-            releaseOverlay();
-            releaseForeground();
+            stopPermissionWatch();
+            try {
+                releaseOverlay();
+            } finally {
+                releaseForeground();
+            }
         } finally {
             stopSelf();
         }
@@ -126,8 +138,8 @@ public final class FloatingOverlayService extends Service {
 
     private void handleOverlayFailure(RuntimeException ex) {
         Log.e(TAG, "Overlay operation failed", ex);
-        requestStop(permissionManager.isGranted()
-                ? StopReason.WINDOW_FAILED : StopReason.PERMISSION_REVOKED);
+        requestStop(ex instanceof OverlayPermissionRevokedException || !permissionManager.isGranted()
+                ? StopReason.PERMISSION_REVOKED : StopReason.WINDOW_FAILED);
     }
 
     private void releaseOverlay() {
@@ -139,7 +151,7 @@ public final class FloatingOverlayService extends Service {
             overlayController = null;
         } catch (RuntimeException ex) {
             Log.e(TAG, "Overlay release failed", ex);
-            stopReason = StopReason.WINDOW_FAILED;
+            if (stopReason != StopReason.PERMISSION_REVOKED) stopReason = StopReason.WINDOW_FAILED;
             // onDestroyで再試行するため参照を保持する。
         }
     }
@@ -158,18 +170,36 @@ public final class FloatingOverlayService extends Service {
         }
     }
 
+    private void stopPermissionWatch() {
+        if (permissionManager != null) permissionManager.stopWatching();
+    }
+
     private void releaseForeground() {
-        if (foregroundStarted) {
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            foregroundStarted = false;
+        try {
+            if (foregroundStarted) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                foregroundStarted = false;
+            }
+        } catch (RuntimeException ex) {
+            Log.e(TAG, "Foreground release failed", ex);
+        } finally {
+            try {
+                if (notificationHelper != null && sessionId != 0) notificationHelper.cancel();
+            } catch (RuntimeException ex) {
+                Log.e(TAG, "Notification cancellation failed", ex);
+            }
         }
-        if (notificationHelper != null && sessionId != 0) notificationHelper.cancel();
     }
 
     @Override public void onDestroy() {
+        terminating = true;
         try {
-            releaseOverlay();
-            releaseForeground();
+            stopPermissionWatch();
+            try {
+                releaseOverlay();
+            } finally {
+                releaseForeground();
+            }
         } finally {
             if (sessionId != 0) {
                 store.publishStopped(sessionId, stopReason);

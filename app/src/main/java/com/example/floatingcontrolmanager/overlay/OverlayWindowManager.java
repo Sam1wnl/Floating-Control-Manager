@@ -10,6 +10,9 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 
+import com.example.floatingcontrolmanager.permission.OverlayPermissionManager;
+import com.example.floatingcontrolmanager.permission.OverlayPermissionRevokedException;
+import java.util.function.BooleanSupplier;
 import com.example.floatingcontrolmanager.model.AvailableBounds;
 import com.example.floatingcontrolmanager.model.OverlayGeometry;
 
@@ -17,6 +20,7 @@ import com.example.floatingcontrolmanager.model.OverlayGeometry;
 public final class OverlayWindowManager {
     private final Context windowContext;
     private final WindowManager manager;
+    private final BooleanSupplier permissionCheck;
     private View view;
     private WindowManager.LayoutParams params;
     private boolean added;
@@ -29,6 +33,14 @@ public final class OverlayWindowManager {
         windowContext = context.createDisplayContext(display)
                 .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
         manager = windowContext.getSystemService(WindowManager.class);
+        permissionCheck = new OverlayPermissionManager(context)::isGranted;
+    }
+
+    // 計装試験で実Windowを追加せず、例外を注入するためのコンストラクタ。
+    OverlayWindowManager(Context context, WindowManager manager, BooleanSupplier permissionCheck) {
+        this.windowContext = context;
+        this.manager = manager;
+        this.permissionCheck = permissionCheck;
     }
 
     public Context getWindowContext() { return windowContext; }
@@ -37,6 +49,7 @@ public final class OverlayWindowManager {
     public void attach(View target, OverlayGeometry geometry, int opacityPercent,
                        AvailableBounds bounds) {
         checkMainThread();
+        requirePermission();
         if (added) return;
         if (view != null) throw new IllegalStateException("Previous window not removed");
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(
@@ -63,6 +76,7 @@ public final class OverlayWindowManager {
     public void update(OverlayGeometry geometry, int opacityPercent, AvailableBounds bounds) {
         checkMainThread();
         if (!added) return;
+        requirePermission();
         WindowManager.LayoutParams next = new WindowManager.LayoutParams();
         next.copyFrom(params);
         applyGeometry(next, geometry, opacityPercent, bounds);
@@ -121,6 +135,10 @@ public final class OverlayWindowManager {
         view = null;
         params = null;
         added = false;
+    }
+
+    private void requirePermission() {
+        if (!permissionCheck.getAsBoolean()) throw new OverlayPermissionRevokedException();
     }
 
     private static void checkMainThread() {
