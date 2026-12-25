@@ -16,6 +16,7 @@ import android.view.WindowMetrics;
 import com.example.floatingcontrolmanager.model.AvailableBounds;
 import com.example.floatingcontrolmanager.model.DisplaySnapshot;
 import java.util.function.Consumer;
+import com.example.floatingcontrolmanager.util.CleanupTasks;
 
 /** 同じWindowContextの画面領域を取得し、変化をメインスレッドでまとめて通知する。 */
 public final class DisplayBoundsProvider {
@@ -94,7 +95,8 @@ public final class DisplayBoundsProvider {
             view.requestApplyInsets();
             refresh();
         } catch (RuntimeException ex) {
-            stopWatching();
+            try { stopWatching(); }
+            catch (RuntimeException cleanup) { if (cleanup != ex) ex.addSuppressed(cleanup); }
             throw ex;
         }
     }
@@ -145,22 +147,30 @@ public final class DisplayBoundsProvider {
     public void stopWatching() {
         watching = false;
         handler.removeCallbacks(refreshTask);
-        if (watchedView != null) watchedView.setOnApplyWindowInsetsListener(null);
-        watchedView = null;
-        if (displayRegistered) {
-            displayManager.unregisterDisplayListener(displayListener);
-            displayRegistered = false;
-        }
-        if (configurationRegistered) {
-            context.unregisterComponentCallbacks(configurationListener);
-            configurationRegistered = false;
-        }
+        // 先に通知先を切り離す。登録解除失敗時も古いControllerには通知しない。
         last = null;
         listener = null;
         onFailure = null;
         onUnavailable = null;
         unavailable = false;
         retries = 0;
+        CleanupTasks.runAll(
+                () -> {
+                    if (watchedView != null) watchedView.setOnApplyWindowInsetsListener(null);
+                    watchedView = null;
+                },
+                () -> {
+                    if (displayRegistered) {
+                        displayManager.unregisterDisplayListener(displayListener);
+                        displayRegistered = false;
+                    }
+                },
+                () -> {
+                    if (configurationRegistered) {
+                        context.unregisterComponentCallbacks(configurationListener);
+                        configurationRegistered = false;
+                    }
+                });
     }
 
     private static final class UnavailableBoundsException extends IllegalStateException {

@@ -11,6 +11,7 @@ import com.example.floatingcontrolmanager.model.InteractionState;
 import com.example.floatingcontrolmanager.model.OverlayGeometry;
 import com.example.floatingcontrolmanager.model.OverlayState;
 import com.example.floatingcontrolmanager.util.DensityUtils;
+import com.example.floatingcontrolmanager.util.CleanupTasks;
 import java.util.function.Consumer;
 
 /** 表示・位置更新・解放とジェスチャー通知の統括。 */
@@ -23,9 +24,9 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     private int opacityPercent = 100;
     private boolean stopping;
     private final DisplayBoundsProvider boundsProvider;
-    private final Consumer<RuntimeException> onWindowFailure;
-    private final Runnable onClose;
-    private final OverlayCallbacks.RuntimeListener runtimeListener;
+    private Consumer<RuntimeException> onWindowFailure;
+    private Runnable onClose;
+    private OverlayCallbacks.RuntimeListener runtimeListener;
     private int operationCount;
     private static final float MIN_WIDTH_DP = 200f, MIN_HEIGHT_DP = 160f;
     private float expandedWidthDp = 280f, expandedHeightDp = 220f;
@@ -410,28 +411,48 @@ public final class OverlayController implements OverlayCallbacks.GestureListener
     }
 
     public void release(boolean save) {
-        if (!released) {
-            stopping = true;
-            repository.removeListener(settingsListener);
-            cancelDisplayInteraction();
-            if (save && pendingReset == null && !displayUnavailable && geometry != null
-                    && display != null && windowManager.isAttached()) persistGeometry();
-        }
+        boolean firstRelease = !released;
+        stopping = true;
+        // 正常停止なら進行中リサイズの最終成功値を保存対象にする。
+        // 以降の遅延入力・再入からはWindowを更新させない。
         released = true;
-        boundsProvider.stopWatching();
-        cancelSnap();
-        snapAnimator.release();
-        dragStartGeometry = null;
-        resizeStartGeometry = null;
-        if (gesture != null) gesture.release();
-        if (view != null) view.clearListeners();
-        stateMachine.hide();
-        // 削除失敗時は参照を保持し、Service.onDestroyから再試行する。
-        windowManager.detach();
-        gesture = null;
-        view = null;
-        geometry = null;
-        bounds = null;
-        display = null;
+        onWindowFailure = ex -> {};
+        onClose = () -> {};
+        runtimeListener = (state, count) -> {};
+        CleanupTasks.runAll(
+                () -> repository.removeListener(settingsListener),
+                () -> {
+                    if (!firstRelease || !save || pendingReset != null || displayUnavailable
+                            || geometry == null || display == null || !windowManager.isAttached()) return;
+                    if (resizeStartGeometry != null) {
+                        if (geometry.width != resizeStartGeometry.width)
+                            expandedWidthDp = Math.max(MIN_WIDTH_DP, DensityUtils.pxToDp(geometry.width, resizeDensity));
+                        if (geometry.height != resizeStartGeometry.height)
+                            expandedHeightDp = Math.max(MIN_HEIGHT_DP, DensityUtils.pxToDp(geometry.height, resizeDensity));
+                    }
+                    persistGeometry();
+                },
+                boundsProvider::stopWatching,
+                snapAnimator::release,
+                () -> {
+                    if (gesture != null) gesture.release();
+                    gesture = null;
+                },
+                () -> {
+                    if (view != null) view.clearListeners();
+                    view = null;
+                },
+                stateMachine::hide,
+                () -> {
+                    snapPending = false;
+                    dragStartGeometry = null;
+                    resizeStartGeometry = null;
+                    geometry = null;
+                    bounds = null;
+                    display = null;
+                    pendingReset = null;
+                },
+                // 失敗したWindowはWindowManager自身が保持、次回releaseで再試行する。
+                windowManager::detach);
     }
 }

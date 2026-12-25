@@ -2,91 +2,53 @@ package com.example.floatingcontrolmanager.data;
 
 import android.os.Looper;
 import android.os.SystemClock;
-
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
-
 import com.example.floatingcontrolmanager.model.OverlayState;
 import com.example.floatingcontrolmanager.model.RuntimeSnapshot;
-import com.example.floatingcontrolmanager.model.ServiceStatus;
 import com.example.floatingcontrolmanager.model.StopReason;
 
-/**
- * 同一プロセスのメインスレッドからのみ変更する。
- * 予約状態とServiceの実際の状態を区別する。
- */
+/** Applicationで共有。状態遷移は純Javaのクラスに委譲し、変更だけをLiveDataで配送する。 */
 public final class RuntimeStateStore {
-    private long nextId = SystemClock.elapsedRealtimeNanos();
-    private RuntimeSnapshot snapshot = new RuntimeSnapshot(
-            ServiceStatus.STOPPED, OverlayState.HIDDEN, 0, 0, null);
-    private final MutableLiveData<RuntimeSnapshot> liveData = new MutableLiveData<>(snapshot);
+    private final RuntimeStateMachine machine = new RuntimeStateMachine(SystemClock.elapsedRealtimeNanos());
+    private final MutableLiveData<RuntimeSnapshot> liveData = new MutableLiveData<>(machine.current());
 
     public LiveData<RuntimeSnapshot> observeState() { return liveData; }
-
-    public RuntimeSnapshot current() {
-        checkMainThread();
-        return snapshot;
-    }
+    public RuntimeSnapshot current() { checkMainThread(); return machine.current(); }
 
     public long reserveStart() {
         checkMainThread();
-        if (snapshot.status != ServiceStatus.STOPPED) return 0;
-        long id = ++nextId;
-        set(new RuntimeSnapshot(ServiceStatus.STARTING, OverlayState.HIDDEN, 0, id, null));
+        long id = machine.reserveStart();
+        dispatch();
         return id;
     }
-
     public boolean reserveStop(long id) {
         checkMainThread();
-        if (snapshot.sessionId != id || snapshot.status != ServiceStatus.RUNNING) return false;
-        set(new RuntimeSnapshot(ServiceStatus.STOPPING, snapshot.overlayState,
-                snapshot.operationCount, id, null));
-        return true;
+        boolean result = machine.reserveStop(id);
+        dispatch();
+        return result;
     }
-
     public void publishRunning(long id, OverlayState state, int count) {
-        checkMainThread();
-        if (snapshot.sessionId != id || snapshot.status != ServiceStatus.STARTING) return;
-        set(new RuntimeSnapshot(ServiceStatus.RUNNING, state, count, id, null));
+        change(() -> machine.publishRunning(id, state, count));
     }
-
     public void publishOverlay(long id, OverlayState state, int count) {
+        change(() -> machine.publishOverlay(id, state, count));
+    }
+    public void publishStopping(long id, StopReason reason) { change(() -> machine.publishStopping(id, reason)); }
+    public void publishStopped(long id, StopReason reason) { change(() -> machine.publishStopped(id, reason)); }
+    public void rollbackStart(long id) { change(() -> machine.rollbackStart(id)); }
+    public void rollbackStop(long id) { change(() -> machine.rollbackStop(id)); }
+
+    private void change(Runnable operation) {
         checkMainThread();
-        if (snapshot.sessionId != id || snapshot.status != ServiceStatus.RUNNING
-                || state == OverlayState.HIDDEN || count < 0) return;
-        if (snapshot.overlayState == state && snapshot.operationCount == count) return;
-        set(new RuntimeSnapshot(ServiceStatus.RUNNING, state, count, id, null));
+        operation.run();
+        dispatch();
     }
-
-    public void publishStopping(long id, StopReason reason) {
-        checkMainThread();
-        if (snapshot.sessionId != id || snapshot.status == ServiceStatus.STOPPED) return;
-        set(new RuntimeSnapshot(ServiceStatus.STOPPING, snapshot.overlayState,
-                snapshot.operationCount, id, reason));
+    private void dispatch() {
+        if (liveData.getValue() != machine.current()) liveData.setValue(machine.current());
     }
-
-    public void publishStopped(long id, StopReason reason) {
-        checkMainThread();
-        if (snapshot.sessionId != id || snapshot.status == ServiceStatus.STOPPED) return;
-        set(new RuntimeSnapshot(ServiceStatus.STOPPED, OverlayState.HIDDEN, 0, id, reason));
-    }
-
-    public void rollbackStop(long id) {
-        checkMainThread();
-        if (snapshot.sessionId != id || snapshot.status != ServiceStatus.STOPPING
-                || snapshot.lastStopReason != null) return;
-        set(new RuntimeSnapshot(ServiceStatus.RUNNING, snapshot.overlayState,
-                snapshot.operationCount, id, null));
-    }
-
-    private void set(RuntimeSnapshot value) {
-        snapshot = value;
-        liveData.setValue(value);
-    }
-
-    private void checkMainThread() {
-        if (Looper.myLooper() != Looper.getMainLooper()) {
+    private static void checkMainThread() {
+        if (Looper.myLooper() != Looper.getMainLooper())
             throw new IllegalStateException("RuntimeStateStore must run on main thread");
-        }
     }
 }

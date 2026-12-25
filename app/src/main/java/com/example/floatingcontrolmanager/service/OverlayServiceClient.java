@@ -9,7 +9,6 @@ import androidx.lifecycle.Lifecycle;
 
 import com.example.floatingcontrolmanager.data.RuntimeStateStore;
 import com.example.floatingcontrolmanager.model.RuntimeSnapshot;
-import com.example.floatingcontrolmanager.model.StopReason;
 import com.example.floatingcontrolmanager.permission.OverlayPermissionManager;
 
 /** Activityからの明示的な開始・停止要求を送る。 */
@@ -34,13 +33,13 @@ public final class OverlayServiceClient {
                 .putExtra(FloatingOverlayService.EXTRA_SESSION_ID, id);
         try {
             if (activity.startForegroundService(intent) == null) {
-                store.publishStopped(id, StopReason.START_FAILED);
+                store.rollbackStart(id);
                 return false;
             }
             return true;
-        } catch (IllegalStateException | SecurityException ex) {
+        } catch (RuntimeException ex) {
             Log.e("OverlayServiceClient", "start rejected", ex);
-            store.publishStopped(id, StopReason.START_FAILED);
+            store.rollbackStart(id);
             return false;
         }
     }
@@ -58,7 +57,7 @@ public final class OverlayServiceClient {
                 return false;
             }
             return true;
-        } catch (IllegalStateException | SecurityException ex) {
+        } catch (RuntimeException ex) {
             Log.e("OverlayServiceClient", "stop rejected", ex);
             store.rollbackStop(current.sessionId);
             return false;

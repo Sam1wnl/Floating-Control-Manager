@@ -10,6 +10,7 @@ import android.net.Uri;
 
 import com.example.floatingcontrolmanager.R;
 import com.example.floatingcontrolmanager.ui.MainActivity;
+import com.example.floatingcontrolmanager.util.CleanupTasks;
 
 public final class NotificationHelper {
     public static final int NOTIFICATION_ID = 1001;
@@ -17,6 +18,7 @@ public final class NotificationHelper {
 
     private final Context context;
     private final NotificationManager manager;
+    private PendingIntent stopPending;
 
     public NotificationHelper(Context context) {
         this.context = context.getApplicationContext();
@@ -41,7 +43,7 @@ public final class NotificationHelper {
                 .setAction(FloatingOverlayService.ACTION_STOP_NOTIFICATION)
                 .setData(Uri.parse("floatingcontrolmanager://stop/" + sessionId))
                 .putExtra(FloatingOverlayService.EXTRA_SESSION_ID, sessionId);
-        PendingIntent stopPending = PendingIntent.getService(context, 0, stop,
+        stopPending = PendingIntent.getService(context, 0, stop,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_floating_notification)
@@ -57,5 +59,12 @@ public final class NotificationHelper {
                 .build();
     }
 
-    public void cancel() { manager.cancel(NOTIFICATION_ID); }
+    public void cancel() {
+        CleanupTasks.runAll(
+                () -> {
+                    if (stopPending != null) stopPending.cancel();
+                    stopPending = null;
+                },
+                () -> manager.cancel(NOTIFICATION_ID));
+    }
 }
